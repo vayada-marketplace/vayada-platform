@@ -18,6 +18,17 @@ resource "cloudflare_record" "next_api" {
   proxied = false
 }
 
+# VAY-2515: the MCP address for AI apps; the ALB sends only the MCP paths to next-api (alb.tf).
+resource "cloudflare_record" "mcp" {
+  count = var.enable_cloudflare_dns ? 1 : 0
+
+  zone_id = var.cloudflare_zone_id
+  name    = "mcp"
+  type    = "CNAME"
+  content = data.aws_lb.main.dns_name
+  proxied = false
+}
+
 resource "cloudflare_record" "next_pms" {
   count = var.enable_cloudflare_dns ? 1 : 0
 

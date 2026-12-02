@@ -20,6 +20,7 @@ variable "booking_pause_hosts" {
         "booking.vayada.com", "next-booking.vayada.com", "admin.booking.vayada.com", "custom.booking.vayada.com",
         "next-booking-admin.vayada.com", "next-api.vayada.com", "pms.vayada.com", "next-pms.vayada.com",
         "pms-api.vayada.com", "booking-api.vayada.com", "next-admin.vayada.com", "vayada.com", "www.vayada.com",
+        "mcp.vayada.com",
       ]))) == 0
     )
     error_message = "booking_pause_hosts must be at most 9 distinct lowercase hotel page hosts, never a shared Vayada host."
