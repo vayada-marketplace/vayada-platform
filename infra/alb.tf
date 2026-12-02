@@ -158,6 +158,24 @@ locals {
       host         = "*.booking.vayada.com"
       target_group = "booking-frontend"
     }
+    # VAY-2515: the MCP address AI apps connect to (https://mcp.vayada.com/mcp). Only the MCP path
+    # and its sign-in metadata (RFC 9728) reach next-api, which checks the host again and keeps
+    # /mcp off until its MCP settings are set. Every other path on this host answers 404 here.
+    mcp = {
+      priority     = 55
+      host         = "mcp.vayada.com"
+      paths        = ["/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]
+      target_group = "next-target-backend"
+    }
+    mcp-other = {
+      priority = 56
+      host     = "mcp.vayada.com"
+      fixed_response = {
+        status_code  = "404"
+        content_type = "application/json"
+        message_body = jsonencode({ error = "not_found" })
+      }
+    }
   }
 
   staging_pms_listener_rules = var.enable_staging_pms_runtime ? {
