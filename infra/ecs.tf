@@ -343,6 +343,13 @@ locals {
         { name = "AUTH_COOKIE_SECURE", value = "true" },
         { name = "AUTH_PMS_WEB_SUCCESS_URL", value = "https://next-pms.vayada.com/dashboard" },
         { name = "AUTH_PMS_WEB_LOGOUT_URL", value = "https://next-pms.vayada.com/login" },
+        # VAY-2515: AI apps (Claude, ChatGPT, Codex) connect at https://mcp.vayada.com/mcp (DNS and the
+        # MCP-only listener rules: cloudflare.tf, alb.tf). These two mount /mcp and its sign-in metadata;
+        # tokens come from the production AuthKit domain. Tools still answer only for accounts staff list
+        # in Vayada Admin > AI budgets (platform.ai_switches), and only after a person said Yes on the PMS
+        # connect page. Removing both lines turns /mcp off again.
+        { name = "MCP_RESOURCE_URL", value = "https://mcp.vayada.com/mcp" },
+        { name = "MCP_AUTHORIZATION_SERVER", value = "https://promising-palace-70.authkit.app" },
         { name = "AUTH_BOOKING_ADMIN_SUCCESS_URL", value = "https://next-booking-admin.vayada.com/dashboard" },
         { name = "AUTH_BOOKING_ADMIN_LOGOUT_URL", value = "https://next-booking-admin.vayada.com/login" },
         ], var.channex_claimed_scope == "off" ? [] : [
