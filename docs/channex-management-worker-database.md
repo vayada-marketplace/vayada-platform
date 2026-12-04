@@ -239,7 +239,9 @@ capable (app D7).
 
 The delivery tables of app migration 0520 (`pms.channex_offer_ari_deliver*`)
 are listed by D3 images as optional matrix entries; the connection and claimed
-grants skip them. They get their grants from the delivery grant mode below.
+grants skip them. They get their grants from the delivery grant mode below. The batched
+availability tables of app migration 0560 work the same way (batch grant mode
+below).
 
 ## Delivery worker scope: ongoing offer ARI (VAY-2108 D3)
 
@@ -279,6 +281,49 @@ next-api (a Terraform change of its own, reviewed when the switch is due).
 Switching off goes the other way: the app switch off first (a next-api whose
 switch is on fails its next start with `grant_missing` once the grants are
 gone), then `--revoke-channex-delivery-worker`.
+
+## Batch worker scope: batched availability sends (VAY-2565)
+
+App #4331 lists the four batched availability tables of migration 0560
+(`pms.channex_room_availability_deliver*`) in the worker's privilege matrix as
+optional (`optionalChannexAvailabilityBatchRelations`). Migration 0561 (#4334)
+gives them the worker's row security, and makes a single-night send wait while
+a batch of the same hotel is open. The image starts with or without the batch
+grants while `PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS` is empty. Once that
+list names a hotel, its boundary requires the grants (`availabilityBatch`).
+The grants come only from this mode. The connection, claimed and delivery
+grants leave the four tables out, so re-running them on a batch-capable image
+never widens the worker to these tables.
+
+Runner modes, each with the digest of an image listed in
+`scripts/next-api-channex-batch-worker-images.txt`. The first entry is batch 40,
+app main 24051b4b0, the first image whose boundary accepts the post-0561
+database. Admit the next image with one `<app sha> <digest>` line; the test
+suite checks that the line is also in the claimed-worker list.
+
+```sh
+# Migration owner: the connection and claimed prerequisites (the claimed scope
+# must already be granted), then the matrix grants of exactly the four batch
+# relations. Every batch mode is refused before connecting on an image whose
+# matrix does not list exactly those four as optional. Ends with the boundary
+# check {connectionScope, claimedScope, availabilityBatch}: it fails closed
+# until 0561 is applied.
+bash scripts/run-target-database-runtime-preflight.sh --grant-channex-batch-worker sha256:LISTED_IMAGE_DIGEST
+# Worker login, read-only: the same boundary.
+bash scripts/run-target-database-runtime-preflight.sh --preflight-channex-batch-worker sha256:LISTED_IMAGE_DIGEST
+# Migration owner, the database-side kill switch: REVOKE ALL on the four
+# relations, then the claimed boundary without the batch option.
+bash scripts/run-target-database-runtime-preflight.sh --revoke-channex-batch-worker sha256:LISTED_IMAGE_DIGEST
+```
+
+**Order:**
+1. 0560 is live.
+2. The #4331 image is serving. Its preflight needs the 0560 tables.
+3. 0561 is live.
+4. The batch grant and preflight.
+5. List one hotel in `PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS` (Aether first). This is a change of its own, reviewed when it is due.
+
+Revoke only while no hotel is listed **and** no hotel has ever sent a batch. Once a hotel has sent batches, the sync judges its nights by the batch tables. Without the grant, it would judge them by single-night sends only.
 
 ## Claimed booking staging canary (VAY-2108)
 

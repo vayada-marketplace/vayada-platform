@@ -143,7 +143,7 @@ class ChannexWorkerDatabaseTest(unittest.TestCase):
 
     def test_protected_runner_uses_explicit_image_and_only_worker_secret(self):
         runner = (ROOT / "scripts/run-target-database-runtime-preflight.sh").read_text()
-        self.assertIn('--provision-channex-management-worker|--grant-channex-management-worker|--preflight-channex-management-worker|--grant-channex-connection-worker|--preflight-channex-connection-worker|--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker)', runner)
+        self.assertIn('--provision-channex-management-worker|--grant-channex-management-worker|--preflight-channex-management-worker|--grant-channex-connection-worker|--preflight-channex-connection-worker|--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker)', runner)
         # VAY-2055: the connection scope takes only the image digest and admits the operation, not a property.
         self.assertIn('channex_scope="connection"', runner)
         self.assertIn('"$2" =~ ^sha256:[a-f0-9]{64}$', runner)
@@ -151,7 +151,7 @@ class ChannexWorkerDatabaseTest(unittest.TestCase):
         worker_code = (ROOT / 'scripts/channex-management-worker-database.mjs').read_text()
         self.assertIn('channexScope === "connection" || claimed', worker_code)
         self.assertIn('connection ? propertyId !== undefined :', worker_code)
-        self.assertIn('{connectionScope:true,claimedScope:(claimed&&!revoke)||delivery,offerDelivery:delivery&&!revoke}', worker_code)
+        self.assertIn('{connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch,offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke}', worker_code)
         self.assertIn("INSERT INTO platform.channex_management_worker_operations(operation_type) VALUES('enable')", worker_code)
         self.assertIn('channex_worker_operation_scope_mismatch', worker_code)
         self.assertIn('provision_scope="channex_management"', runner)
@@ -200,6 +200,8 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
     # The pinned image: release R4 (app main 2178452a4), the image production runs.
     R4 = "sha256:5086d864ef2ac45c5091b87715e657608c3fa42226873870f8bbf7b98d8362b3"
     CLAIMED = "platform.channex_management_worker_claimed_operations"
+    # VAY-2565: batch 40 (app main 24051b4b0), the first image whose boundary accepts the post-0561 database.
+    B40 = "sha256:f2cab0a1e361992097bc11dea3141a60c93478171b929ecdd9bb82f2195c7f5c"
 
     @staticmethod
     def run_script(**scenario):
@@ -219,7 +221,7 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
             f"GRANT SELECT ON {self.CLAIMED} TO vayada_next_channex_management_worker",
             f"INSERT INTO {self.CLAIMED}(operation_type) VALUES('sync_ari'),('provision') ON CONFLICT DO NOTHING",
             "GRANT SELECT ON pms.channel_connections TO vayada_next_channex_management_worker",
-            'BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false}', "COMMIT")]
+            'BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false}', "COMMIT")]
         self.assertEqual(order, sorted(order))
         self.assertTrue(any(s.startswith("SELECT count(*)::int AS count FROM pg_class WHERE oid=$1::regclass AND relowner=") for s in statements))
         self.assertNotIn("ROLLBACK", statements)
@@ -233,7 +235,7 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
         order = [statements.index(s) for s in (
             f"LOCK TABLE {self.CLAIMED} IN EXCLUSIVE MODE", f"DELETE FROM {self.CLAIMED}",
             f"REVOKE SELECT ON {self.CLAIMED} FROM vayada_next_channex_management_worker",
-            'BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false}', "COMMIT")]
+            'BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false,"availabilityBatch":false}', "COMMIT")]
         self.assertEqual(order, sorted(order))
         self.assertFalse(any("GRANT SELECT ON " + self.CLAIMED in s or "INSERT INTO " + self.CLAIMED in s for s in statements))
 
@@ -241,7 +243,7 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
         run = self.run_script(env={"VAYADA_DB_CHANNEX_SCOPE": "claimed"})
         self.assertEqual(run["status"], 0, run["stderr"])
         self.assertEqual(json.loads(run["stdout"]), {"status": "PASS", "role": "vayada_next_channex_management_worker", "mode": "preflight", "scope": "claimed"})
-        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false}', run["statements"])
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false}', run["statements"])
         self.assertFalse(any(s.split()[0] in {"GRANT", "REVOKE", "INSERT", "DELETE", "LOCK"} for s in run["statements"]))
         # The revoke scope is an owner-only grant mode; the worker login never runs it. An unknown
         # scope string is refused before connecting instead of falling through to the canary scope.
@@ -277,7 +279,7 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
             self.assertIn(f"GRANT SELECT ON {table} TO vayada_next_channex_management_worker", statements)
         self.assertIn("GRANT INSERT(target_id) ON pms.channex_offer_ari_deliveries TO vayada_next_channex_management_worker", statements)
         self.assertIn("GRANT UPDATE(state) ON pms.channex_offer_ari_deliveries TO vayada_next_channex_management_worker", statements)
-        boundary = statements.index('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":true}')
+        boundary = statements.index('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":true,"availabilityBatch":false}')
         self.assertGreater(boundary, max(i for i, s in enumerate(statements) if s.startswith("GRANT ")))
         self.assertEqual(statements[-1], "COMMIT")
         self.assertFalse(any(self.CLAIMED in s for s in statements))  # the claimed scope is asserted, never re-granted here
@@ -289,11 +291,11 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
         for table in self.DELIVERY:
             self.assertIn(f"REVOKE ALL ON {table} FROM vayada_next_channex_management_worker", statements)
             self.assertFalse(any(s.startswith("GRANT") and table in s for s in statements))
-        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false}', statements)
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false}', statements)
         # The preflight reads only, with the delivery option.
         run = self.run_script(deliveryImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "delivery"})
         self.assertEqual(run["status"], 0, run["stderr"])
-        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":true}', run["statements"])
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":true,"availabilityBatch":false}', run["statements"])
         self.assertFalse(any(s.split()[0] in {"GRANT", "REVOKE", "INSERT", "DELETE", "LOCK"} for s in run["statements"]))
         # An image without exactly the three 0520 relations (an E1/E2 image such as R2, or a different
         # optional set) refuses every delivery mode before connecting.
@@ -317,10 +319,83 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
         # VAY-2108 D3: the delivery tables (app 0520) get their grants only from the delivery grant mode.
         self.assertFalse(any("pms.channex_offer_ari_deliveries" in s for s in run["statements"]))
         self.assertFalse(any(self.CLAIMED in s for s in run["statements"]))
-        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false}', run["statements"])
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false,"availabilityBatch":false}', run["statements"])
         run = self.run_script(env={"VAYADA_DB_CHANNEX_SCOPE": "connection"})
         self.assertEqual(run["status"], 0, run["stderr"])
-        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false}', run["statements"])
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false,"availabilityBatch":false}', run["statements"])
+
+    BATCH = ("pms.channex_room_availability_deliveries", "pms.channex_room_availability_delivery_nights",
+             "pms.channex_room_availability_delivery_receipts", "pms.channex_room_availability_delivery_night_checks")
+
+    def test_batch_grant_adds_only_the_four_batch_relations_on_top_of_the_claimed_scope(self):
+        # VAY-2565: on an image that lists the 0560 tables, the batch grant applies the matrix entries
+        # of exactly those four and requires the claimed scope plus the batch boundary option. The
+        # offer delivery tables are neither granted nor revoked here.
+        run = self.run_script(grant=True, user="vayada_target_prod_user", deliveryImage=True, batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "batch"})
+        self.assertEqual(run["status"], 0, run["stderr"])
+        self.assertEqual(json.loads(run["stdout"])["scope"], "batch")
+        statements = run["statements"]
+        for table in self.BATCH:
+            self.assertIn(f"GRANT SELECT ON {table} TO vayada_next_channex_management_worker", statements)
+        self.assertIn("GRANT INSERT(job_attempt_id) ON pms.channex_room_availability_deliveries TO vayada_next_channex_management_worker", statements)
+        self.assertIn("GRANT UPDATE(state) ON pms.channex_room_availability_deliveries TO vayada_next_channex_management_worker", statements)
+        self.assertFalse(any(table in s for s in statements for table in self.DELIVERY))
+        boundary = statements.index('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":true}')
+        self.assertGreater(boundary, max(i for i, s in enumerate(statements) if s.startswith("GRANT ")))
+        self.assertEqual(statements[-1], "COMMIT")
+        self.assertFalse(any(self.CLAIMED in s for s in statements))
+        self.assertFalse(any("REVOKE ALL" in s for s in statements))
+        # The revoke takes the four tables back and asserts the claimed boundary without batches.
+        run = self.run_script(grant=True, user="vayada_target_prod_user", deliveryImage=True, batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "batch_revoke"})
+        self.assertEqual(run["status"], 0, run["stderr"])
+        statements = run["statements"]
+        for table in self.BATCH:
+            self.assertIn(f"REVOKE ALL ON {table} FROM vayada_next_channex_management_worker", statements)
+            self.assertFalse(any(s.startswith("GRANT") and table in s for s in statements))
+        self.assertFalse(any(table in s for s in statements for table in self.DELIVERY))
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false}', statements)
+        # The preflight reads only, with the batch option.
+        run = self.run_script(batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "batch"})
+        self.assertEqual(run["status"], 0, run["stderr"])
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":true}', run["statements"])
+        self.assertFalse(any(s.split()[0] in {"GRANT", "REVOKE", "INSERT", "DELETE", "LOCK"} for s in run["statements"]))
+        # An image without exactly the four 0560 relations (any image before batch 39, or a different
+        # optional set) refuses every batch mode before connecting.
+        wrong = [*self.BATCH[:3], "pms.channel_connections"]
+        for scenario in (dict(grant=True, user="vayada_target_prod_user", env={"VAYADA_DB_CHANNEX_SCOPE": "batch"}),
+                         dict(grant=True, user="vayada_target_prod_user", env={"VAYADA_DB_CHANNEX_SCOPE": "batch_revoke"}),
+                         dict(env={"VAYADA_DB_CHANNEX_SCOPE": "batch"}),
+                         dict(grant=True, user="vayada_target_prod_user", deliveryImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "batch"}),
+                         dict(grant=True, user="vayada_target_prod_user", batchImage=True, batchTables=wrong, env={"VAYADA_DB_CHANNEX_SCOPE": "batch"}),
+                         dict(grant=True, user="vayada_target_prod_user", batchImage=True, batchTables=list(self.BATCH[:3]), env={"VAYADA_DB_CHANNEX_SCOPE": "batch"})):
+            run = self.run_script(**scenario)
+            self.assertEqual(json.loads(run["stderr"]), {"status": "FAIL", "code": "channex_worker_batch_scope_unsupported"}, scenario)
+            self.assertEqual(run["statements"], [], scenario)
+        # The revoke is an owner-only grant mode; the worker login never runs it.
+        run = self.run_script(batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "batch_revoke"})
+        self.assertEqual(json.loads(run["stderr"]), {"status": "FAIL", "code": "channex_worker_scope_mismatch"})
+
+    def test_every_other_mode_leaves_the_batch_relations_out(self):
+        # VAY-2565: on an image that lists the 0560 tables (batch 39 on), the connection, claimed and
+        # delivery modes never grant, revoke or require them; only the batch mode does.
+        for scope in ("connection", "claimed", "claimed_revoke", "delivery", "delivery_revoke"):
+            for grant in (True, False):
+                if scope.endswith("_revoke") and not grant:
+                    continue
+                with self.subTest(scope=scope, grant=grant):
+                    scenario = dict(deliveryImage=True, batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": scope})
+                    if grant:
+                        scenario.update(grant=True, user="vayada_target_prod_user")
+                    run = self.run_script(**scenario)
+                    self.assertEqual(run["status"], 0, run["stderr"])
+                    self.assertFalse(any(table in s for s in run["statements"] for table in self.BATCH))
+                    boundary = [s for s in run["statements"] if s.startswith("BOUNDARY {\"connectionScope\"")]
+                    self.assertEqual(len(boundary), 1)
+                    self.assertIn('"availabilityBatch":false}', boundary[0])
+        # The delivery grant still applies its own three tables on the same image.
+        run = self.run_script(grant=True, user="vayada_target_prod_user", deliveryImage=True, batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "delivery"})
+        for table in self.DELIVERY:
+            self.assertIn(f"GRANT SELECT ON {table} TO vayada_next_channex_management_worker", run["statements"])
 
     def test_worker_login_mismatch_and_untrusted_endpoint_still_fail(self):
         run = self.run_script(env={"VAYADA_DB_CHANNEX_SCOPE": "claimed"}, user="vayada_next_api_runtime")
@@ -347,41 +422,43 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
 
     def test_runner_claimed_modes_take_one_listed_digest_and_use_the_owner_only_for_grant_and_revoke(self):
         runner = (ROOT / "scripts/run-target-database-runtime-preflight.sh").read_text()
-        self.assertIn("--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker)", runner)
+        self.assertIn("--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker)", runner)
         self.assertIn('next-api-channex-${channex_scope}-worker-images.txt', runner)
         self.assertIn('[[ "${mode}" == --revoke-* ]] && channex_scope="${channex_scope}_revoke"', runner)
         self.assertIn('if [[ "${mode}" == --grant-* || "${mode}" == --revoke-* ]]; then', runner)
-        self.assertIn('|| "${mode}" == *channex-claimed-worker || "${mode}" == *channex-delivery-worker ]]; then', runner)
-        for kind in ("claimed", "delivery"):
+        self.assertIn('|| "${mode}" == *channex-claimed-worker || "${mode}" == *channex-delivery-worker || "${mode}" == *channex-batch-worker ]]; then', runner)
+        for kind in ("claimed", "delivery", "batch"):
+            listed = self.B40 if kind == "batch" else self.R4
             for mode in (f"--grant-channex-{kind}-worker", f"--preflight-channex-{kind}-worker", f"--revoke-channex-{kind}-worker"):
                 with self.subTest(mode=mode):
-                    for args in ((), ("sha256:bad",), (self.R4, "extra"), (self.R4[:-1] + "f",), ("65f6b2fc-c783-4963-9d6b-a85f82319769", self.R4)):
+                    for args in ((), ("sha256:bad",), (listed, "extra"), (listed[:-1] + "f",), ("65f6b2fc-c783-4963-9d6b-a85f82319769", listed)):
                         result = self.runner(mode, *args)
                         self.assertEqual(result.returncode, 2, result.stderr)
                         self.assertRegex(result.stderr, f"immutable image digest|not listed in scripts/next-api-channex-{kind}-worker-images.txt")
                     # A well-formed but unlisted digest is refused by name.
-                    unlisted = self.runner(mode, self.R4[:-1] + "f")
+                    unlisted = self.runner(mode, listed[:-1] + "f")
                     self.assertEqual(unlisted.returncode, 2, unlisted.stderr)
                     self.assertIn(f"not listed in scripts/next-api-channex-{kind}-worker-images.txt", unlisted.stderr)
-                    # R4 is on both real lists: past validation, the (stubbed) CA download is the first network step.
-                    result = self.runner(mode, self.R4)
+                    # R4 is on the claimed and delivery lists, B40 on the batch list: past validation, the
+                    # (stubbed) CA download is the first network step.
+                    result = self.runner(mode, listed)
                     self.assertEqual(result.returncode, 7, result.stderr)
                     self.assertNotIn("not listed", result.stderr)
 
-    def runner_task(self, mode, digest, delivery_listed=False):
+    def runner_task(self, mode, digest, fixture_kind=None):
         """Run the runner end to end against a stubbed aws (and the real RDS CA bundle download)."""
         with tempfile.TemporaryDirectory() as directory:
             record = Path(directory) / "record"
             record.mkdir()
             runner = ROOT / "scripts/run-target-database-runtime-preflight.sh"
-            if delivery_listed:
-                # A copy of the runner with a fixture delivery list, so this end-to-end case does not depend on the real list.
+            if fixture_kind:
+                # A copy of the runner with a fixture delivery or batch list, so this end-to-end case does not depend on the real list.
                 scripts = Path(directory) / "scripts"
                 scripts.mkdir()
                 for name in ("run-target-database-runtime-preflight.sh", "channex-management-worker-database.mjs",
                              "channex-policy-consumer-roles.mjs", "next-api-channex-claimed-worker-images.txt"):
                     (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
-                (scripts / "next-api-channex-delivery-worker-images.txt").write_text(f"# fixture\n{'d' * 40} {digest}\n")
+                (scripts / f"next-api-channex-{fixture_kind}-worker-images.txt").write_text(f"# fixture\n{'d' * 40} {digest}\n")
                 runner = scripts / "run-target-database-runtime-preflight.sh"
             stub = Path(directory) / "aws"
             stub.write_text("""#!/usr/bin/env bash
@@ -415,9 +492,13 @@ esac
                                     ("--preflight-channex-claimed-worker", "claimed", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL"),
                                     ("--grant-channex-delivery-worker", "delivery", "TARGET_DATABASE_MIGRATION_URL"),
                                     ("--revoke-channex-delivery-worker", "delivery_revoke", "TARGET_DATABASE_MIGRATION_URL"),
-                                    ("--preflight-channex-delivery-worker", "delivery", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL")):
+                                    ("--preflight-channex-delivery-worker", "delivery", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL"),
+                                    ("--grant-channex-batch-worker", "batch", "TARGET_DATABASE_MIGRATION_URL"),
+                                    ("--revoke-channex-batch-worker", "batch_revoke", "TARGET_DATABASE_MIGRATION_URL"),
+                                    ("--preflight-channex-batch-worker", "batch", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL")):
             with self.subTest(mode=mode):
-                overrides, definition, stdout = self.runner_task(mode, self.R4, delivery_listed="delivery" in mode)
+                kind = next((k for k in ("delivery", "batch") if f"channex-{k}-worker" in mode), None)
+                overrides, definition, stdout = self.runner_task(mode, self.R4, fixture_kind=kind)
                 self.assertLessEqual(len(json.dumps(overrides, separators=(",", ":"))), 8192)
                 [container] = overrides["containerOverrides"]
                 env = {e["name"]: e["value"] for e in container["environment"]}
@@ -449,6 +530,13 @@ esac
         for line in delivery:
             self.assertRegex(line, r"^[0-9a-f]{40} sha256:[0-9a-f]{64}$")
             self.assertIn(line, lines)
+        # VAY-2565: every batch-capable image must also be a claimed-capable one; the list starts with batch 40.
+        batch = [line for line in (ROOT / "scripts/next-api-channex-batch-worker-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#")]
+        self.assertTrue(batch)
+        for line in batch:
+            self.assertRegex(line, r"^[0-9a-f]{40} sha256:[0-9a-f]{64}$")
+            self.assertIn(line, lines)
+        self.assertEqual(batch[0], f"24051b4b053fc504c8f744556d5bec068b7d87c1 {self.B40}")
         # R4 (app main 2178452a4, released 2026-10-27): the live image, with D3, D7 and D3a.
         self.assertIn(f"2178452a43fb9a78f93f38f68249430ff0a2877f {self.R4}", lines)
         # The image production runs since 2026-10-27 16:04Z (release next-d1d75e9df, built from app main 851625e74).

@@ -5,6 +5,8 @@ import * as privileges from "/app/apps/api/dist/jobs/channexManagementWorkerPriv
 const { channexManagementWorkerPrivileges, CHANNEX_MANAGEMENT_WORKER_ROLE: role } = privileges;
 // VAY-2108 D3: delivery relations wait for their own grant mode (absent on earlier images).
 const deliveryRelations = privileges.optionalChannexDeliveryRelations ?? new Set();
+// VAY-2565: so do the batched availability relations (app 0560, row security 0561).
+const batchRelations = privileges.optionalChannexAvailabilityBatchRelations ?? new Set();
 import { policyConsumerRoleCandidates, selectPolicyConsumerRoles } from "./channex-policy-consumer-roles.mjs";
 const policyConsumerFunctions = channexManagementWorkerFunctions.filter(name =>
   name.startsWith("platform."),
@@ -20,17 +22,22 @@ const policyConsumerFunctions = channexManagementWorkerFunctions.filter(name =>
 // in the privilege matrix on purpose: the matrix gates every next-api start.
 // VAYADA_DB_CHANNEX_SCOPE=delivery (VAY-2108 D3, app 0520/0521) grants the matrix entries of the
 // optional delivery relations on top of the claimed scope; delivery_revoke takes them back.
+// VAYADA_DB_CHANNEX_SCOPE=batch (VAY-2565, app 0560/0561) does the same for the four batched
+// availability relations; batch_revoke takes them back. Every other mode leaves them out.
 let client;
 try {
   const grant = process.env.VAYADA_DB_GRANT_SCOPE === "channex_management";
   const channexScope = process.env.VAYADA_DB_CHANNEX_SCOPE;
   const claimed = channexScope === "claimed" || channexScope === "claimed_revoke";
   const delivery = channexScope === "delivery" || channexScope === "delivery_revoke";
-  const revoke = channexScope === "claimed_revoke" || channexScope === "delivery_revoke";
-  const connection = channexScope === "connection" || claimed || delivery;
+  const batch = channexScope === "batch" || channexScope === "batch_revoke";
+  const revoke = channexScope === "claimed_revoke" || channexScope === "delivery_revoke" || channexScope === "batch_revoke";
+  const connection = channexScope === "connection" || claimed || delivery || batch;
   if ((revoke && !grant) || (channexScope !== undefined && !connection)) throw new Error("channex_worker_scope_mismatch");
   const deliveryTables = ["pms.channex_offer_ari_deliveries","pms.channex_offer_ari_delivery_dates","pms.channex_offer_ari_delivery_receipts"];
   if (delivery && (deliveryRelations.size !== 3 || !deliveryTables.every(table=>deliveryRelations.has(table)&&channexManagementWorkerPrivileges[table]))) throw new Error("channex_worker_delivery_scope_unsupported");
+  const batchTables = ["pms.channex_room_availability_deliveries","pms.channex_room_availability_delivery_nights","pms.channex_room_availability_delivery_receipts","pms.channex_room_availability_delivery_night_checks"];
+  if (batch && (batchRelations.size !== 4 || !batchTables.every(table=>batchRelations.has(table)&&channexManagementWorkerPrivileges[table]))) throw new Error("channex_worker_batch_scope_unsupported");
   const raw = grant ? process.env.TARGET_DATABASE_MIGRATION_URL : process.env.PMS_CHANNEX_MANAGEMENT_DATABASE_URL;
   if (!raw || !process.env.VAYADA_DB_RDS_CA_BUNDLE) throw new Error("channex_worker_connection_missing");
   const url = new URL(raw);
@@ -43,7 +50,7 @@ try {
   await client.query("SET search_path TO pg_catalog");
   const propertyId = process.env.PMS_CHANNEX_STAGING_RESTRICTIONS_PROPERTY_ID;
   if (connection ? propertyId !== undefined : !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(propertyId??"")) throw new Error("channex_worker_property_required");
-  const scope = connection ? {connectionScope:true,claimedScope:(claimed&&!revoke)||delivery,offerDelivery:delivery&&!revoke} : {propertyId};
+  const scope = connection ? {connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch,offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke} : {propertyId};
   const claimedTable = "platform.channex_management_worker_claimed_operations";
   await client.query("BEGIN");
   const existingPolicyConsumerRoles = (await client.query(
@@ -84,6 +91,7 @@ try {
         }
       }
       if (delivery && revoke) for (const table of deliveryTables) await client.query(`REVOKE ALL ON ${table} FROM ${role}`);
+      if (batch && revoke) for (const table of batchTables) await client.query(`REVOKE ALL ON ${table} FROM ${role}`);
     } else {
       await client.query("LOCK TABLE platform.channex_management_worker_properties IN EXCLUSIVE MODE");
       const scope = (await client.query("SELECT property_id::text FROM platform.channex_management_worker_properties")).rows;
@@ -92,7 +100,7 @@ try {
     }
     await client.query(`GRANT USAGE ON SCHEMA platform,finance,booking,identity,hotel_catalog,pms TO ${role}`);
     for (const [table,grants] of Object.entries(channexManagementWorkerPrivileges))
-      if (!deliveryRelations.has(table) || (delivery && !revoke)) for (const [kind,columns] of Object.entries(grants))
+      if ((!deliveryRelations.has(table) || (delivery && !revoke)) && (!batchRelations.has(table) || (batch && !revoke))) for (const [kind,columns] of Object.entries(grants))
         await client.query(`GRANT ${kind}${columns===true?"":`(${columns.join(",")})`} ON ${table} TO ${role}`);
   } else {
     const login = (await client.query("SELECT current_user,session_user")).rows[0];

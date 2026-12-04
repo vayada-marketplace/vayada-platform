@@ -1,0 +1,7 @@
+# VAY-2565: reviewed next-api images whose Channex worker boundary lists the 0560 batched availability
+# tables and accepts the post-0561 database (row security on those tables, app #4331 plus #4334).
+# Only a listed digest may run --grant-channex-batch-worker, --preflight-channex-batch-worker or
+# --revoke-channex-batch-worker. Admit the next image by adding one line: <app main sha> <ECR digest>.
+# Each digest must also be in next-api-channex-claimed-worker-images.txt and next-api-split-compatible-images.txt.
+# First: batch 40 (app main 24051b4b0, 0561 applied 2026-12-03 between 19:20 and 19:28Z), the image production runs.
+24051b4b053fc504c8f744556d5bec068b7d87c1 sha256:f2cab0a1e361992097bc11dea3141a60c93478171b929ecdd9bb82f2195c7f5c
