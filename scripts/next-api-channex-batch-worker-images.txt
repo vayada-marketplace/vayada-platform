@@ -5,3 +5,4 @@
 # Each digest must also be in next-api-channex-claimed-worker-images.txt and next-api-split-compatible-images.txt.
 # First: batch 40 (app main 24051b4b0, 0561 applied 2026-12-03 between 19:20 and 19:28Z), the image production runs.
 24051b4b053fc504c8f744556d5bec068b7d87c1 sha256:f2cab0a1e361992097bc11dea3141a60c93478171b929ecdd9bb82f2195c7f5c
+fba21eec44787455ba3ca2fa4115f83cf8c37726 sha256:3fad831e2515bf8d6f84c8019433555a5d8f4988673c12450434a67d67b29cb6
