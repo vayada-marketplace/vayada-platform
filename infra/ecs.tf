@@ -365,7 +365,8 @@ locals {
         { name = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", value = join(",", var.channex_message_property_ids) },
         ], length(var.channex_message_reply_property_ids) == 0 ? [] : [
         { name = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", value = join(",", var.channex_message_reply_property_ids) },
-      ])
+        # VAY-2539: Concierge, empty until it is configured (concierge.tf).
+      ], local.concierge_next_api_environment)
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
         { name = "TARGET_DATABASE_MIGRATION_URL", valueFrom = "/vayada/prod/target-database-url" },
@@ -417,7 +418,7 @@ locals {
         { name = "PMS_CHANNEX_MANAGEMENT_DATABASE_URL", valueFrom = "/vayada/prod/target-database-channex-management-worker-url" },
         ] : [], local.resend_receipts_enabled ? [
         { name = "RESEND_WEBHOOK_SECRET", valueFrom = "/vayada/prod/resend-webhook-secret" },
-      ] : [])
+      ] : [], local.concierge_next_api_secrets)
     }
     next-pms-frontend = {
       name           = "vayada-next-pms-frontend"
