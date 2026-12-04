@@ -219,7 +219,8 @@ locals {
       # health checks replace a task that is still waiting.
       health_check_grace_period_seconds = 180
       log_group                         = "/ecs/vayada-next-api"
-      environment = concat([
+      # VAY-2539: Concierge's settings come first, empty until it is configured (concierge.tf).
+      environment = concat(local.concierge_next_api_environment, [
         { name = "HOST", value = "0.0.0.0" },
         { name = "PORT", value = "8003" },
         { name = "NODE_ENV", value = "production" },
@@ -365,8 +366,7 @@ locals {
         { name = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", value = join(",", var.channex_message_property_ids) },
         ], length(var.channex_message_reply_property_ids) == 0 ? [] : [
         { name = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", value = join(",", var.channex_message_reply_property_ids) },
-        # VAY-2539: Concierge, empty until it is configured (concierge.tf).
-      ], local.concierge_next_api_environment)
+      ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
         { name = "TARGET_DATABASE_MIGRATION_URL", valueFrom = "/vayada/prod/target-database-url" },
