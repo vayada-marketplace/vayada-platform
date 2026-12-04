@@ -346,6 +346,30 @@ next-api first, then apply, and check the serving task definition afterwards.
 
 Revoke only while no hotel is listed **and** no hotel has ever sent a batch. Once a hotel has sent batches, the sync judges its nights by the batch tables. Without the grant, it would judge them by single-night sends only.
 
+## Booking.com and Airbnb messages in the PMS Inbox (VAY-2605)
+
+Terraform variables `channex_message_property_ids` and `channex_message_reply_property_ids` in
+`infra/channex_claimed_scope.auto.tfvars.json` become `PMS_CHANNEX_MESSAGE_PROPERTY_IDS` and
+`PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS` on next-api. An empty list adds nothing to the task definition.
+Message hotels must be owned hotels under the claimed scope, and reply hotels must be message hotels
+(Terraform precondition; the app refuses anything else at startup).
+
+- A listed hotel's Channex message webhooks are imported into the PMS Inbox, although
+  `CHANNEX_WEBHOOK_INTAKE_MODE` stays `observe_only`. Bookings keep the pull.
+- Staff of a hotel on the reply list answer Booking.com and Airbnb guests from the Inbox through Channex.
+  Other hotels see "answer in Booking.com or Airbnb for now".
+- `PMS_CHANNEX_MESSAGING_MODE` stays `observe_only`: no install_messaging and no OTA actions (close, no
+  reply needed, Airbnb pre-approve).
+- Both run on the API runtime login. They need no grant, no preflight and no image list. An image
+  without the lists ignores them.
+- Each hotel also needs its own Channex webhook with event mask `message` to next-api's
+  `/webhooks/channex`, with the existing token. That is a Channex change, made outside Terraform.
+- The worker pause keeps both lists only next to a kept claimed booking shape, and only for owned
+  hotels. Canaries never carry them.
+
+**Undo replies:** take the hotel off the reply list and apply. **Undo everything:** switch the hotel's
+Channex message webhook off (this stops new messages at once), then empty both lists and apply.
+
 ## Claimed booking staging canary (VAY-2108)
 
 `Deploy App Service` with service `next-maps-canary`, environment `next` and

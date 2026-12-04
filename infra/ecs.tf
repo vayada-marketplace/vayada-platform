@@ -360,6 +360,11 @@ locals {
         # VAY-2565: only while a hotel is listed, so an empty list leaves the task definition as it is.
         ], length(var.channex_availability_batch_property_ids) == 0 ? [] : [
         { name = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS", value = join(",", var.channex_availability_batch_property_ids) },
+        # VAY-2605: Booking.com and Airbnb messages in the PMS Inbox; each list only while it names a hotel.
+        ], length(var.channex_message_property_ids) == 0 ? [] : [
+        { name = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", value = join(",", var.channex_message_property_ids) },
+        ], length(var.channex_message_reply_property_ids) == 0 ? [] : [
+        { name = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", value = join(",", var.channex_message_reply_property_ids) },
       ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
@@ -625,6 +630,15 @@ resource "aws_ecs_task_definition" "services" {
         length(setsubtract(toset(var.channex_availability_batch_property_ids), toset(var.channex_owned_property_ids))) == 0
       )
       error_message = "Batched Channex availability lists only owned hotels and requires channex_claimed_scope = booking_ari (a mutating ARI sync)."
+    }
+
+    precondition {
+      condition = each.key != "next-target-backend" || (
+        (length(var.channex_message_property_ids) == 0 || var.channex_claimed_scope != "off") &&
+        length(setsubtract(toset(var.channex_message_property_ids), toset(var.channex_owned_property_ids))) == 0 &&
+        length(setsubtract(toset(var.channex_message_reply_property_ids), toset(var.channex_message_property_ids))) == 0
+      )
+      error_message = "VAY-2605: Channex message hotels must be owned hotels under the claimed scope, and reply hotels must be message hotels."
     }
 
     precondition {
