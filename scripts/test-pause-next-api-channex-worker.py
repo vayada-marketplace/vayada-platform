@@ -97,7 +97,9 @@ class PauseWorkerTest(unittest.TestCase):
         for key in pause.CLAIMED_ARI_ENV:
             self.assertIn(f'{{ name = "{key}", value = var.channex_claimed_scope == "booking_ari" ? "mutating" : "observe_only" }}',terraform)
         self.assertEqual(terraform.count('var.channex_claimed_scope == "booking_ari"'),2)
-        self.assertIn('], var.channex_claimed_scope == "off" ? [] : [\n        { name = "PMS_CHANNEX_SCOPE", value = "claimed" },\n        { name = "PMS_CHANNEX_OWNED_PROPERTY_IDS", value = join(",", var.channex_owned_property_ids) },\n        { name = "CHANNEX_ADMIN_MANUAL_BOOKING_SYNC_MODE", value = "target-owned" },\n        { name = "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", value = tostring(var.channex_offer_ari_delivery_enabled) },\n      ])',terraform)
+        self.assertIn('], var.channex_claimed_scope == "off" ? [] : [\n        { name = "PMS_CHANNEX_SCOPE", value = "claimed" },\n        { name = "PMS_CHANNEX_OWNED_PROPERTY_IDS", value = join(",", var.channex_owned_property_ids) },\n        { name = "CHANNEX_ADMIN_MANUAL_BOOKING_SYNC_MODE", value = "target-owned" },\n        { name = "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", value = tostring(var.channex_offer_ari_delivery_enabled) },\n        # VAY-2565: only while a hotel is listed, so an empty list leaves the task definition as it is.\n        ], length(var.channex_availability_batch_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS", value = join(",", var.channex_availability_batch_property_ids) },\n      ])',terraform)
+        # VAY-2565: a batch list names only owned hotels and only with booking_ari.
+        self.assertIn('contains(["booking_ari"], var.channex_claimed_scope) &&\n        length(setsubtract(toset(var.channex_availability_batch_property_ids), toset(var.channex_owned_property_ids))) == 0',terraform)
         # D3: delivery is declared only inside the claimed settings and only with booking_ari.
         self.assertIn('!var.channex_offer_ari_delivery_enabled || contains(["booking_ari"], var.channex_claimed_scope)',terraform)
         self.assertIn('var.channex_claimed_scope == "off" || var.channex_connection_worker_enabled',terraform)
@@ -206,6 +208,31 @@ class PauseWorkerTest(unittest.TestCase):
             self.assertNotIn("PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED",self.env(fixture_with(*extra)),extra)
         # A secret may not set it.
         task=fixture_with(*pair);task["containerDefinitions"][0]["secrets"].append({"name":"PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED","valueFrom":"x"})
+        with self.assertRaises(ValueError):pause.pause_worker(task)
+
+    def test_availability_batch_is_kept_only_next_to_a_kept_booking_ari_pair_for_owned_hotels(self):
+        # VAY-2565: the batch list survives a deploy only with the booking_ari pair and only for owned hotels.
+        first,second=self.OWNED.split(",")
+        def batch(value):return {"name":"PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS","value":value}
+        def fixture_with(*extra):
+            task=self.claimed_fixture()
+            task["containerDefinitions"][0]["environment"]+=list(extra)
+            return task
+        pair=[{"name":"PMS_CHANNEX_ARI_SYNC_MODE","value":"mutating"},{"name":"PMS_CHANNEX_PROVISIONING_MODE","value":"mutating"}]
+        for value in (first,f"{second},{first}"):
+            env=self.env(fixture_with(*pair,batch(value)))
+            self.assertEqual(env["PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"],value)
+            self.assertEqual({k:env[k] for k in pause.CLAIMED_ARI_ENV},pause.CLAIMED_ARI_ENV)
+        once=pause.pause_worker(fixture_with(*pair,batch(first)));self.assertEqual(once,pause.pause_worker(copy.deepcopy(once)))
+        # Without the pair (booking only, half a pair), naming a hotel that isn't owned, a duplicate, nothing,
+        # a malformed list or two declarations: dropped, so no hotel is listed.
+        other="1b2c3d4e-5f60-4718-9a0b-1c2d3e4f5a6b"
+        for extra in ([batch(first)],[pair[0],batch(first)],[*pair,batch(other)],[*pair,batch(f"{first},{other}")],
+                      [*pair,batch(f"{first},{first}")],[*pair,batch("")],[*pair,batch(first.upper())],[*pair,batch(f"{first},")],
+                      [*pair,batch(first),batch(second)]):
+            self.assertNotIn("PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS",self.env(fixture_with(*extra)),extra)
+        # A secret may not set it.
+        task=fixture_with(*pair,batch(first));task["containerDefinitions"][0]["secrets"].append({"name":"PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS","valueFrom":"x"})
         with self.assertRaises(ValueError):pause.pause_worker(task)
 
     def test_booking_ari_pair_is_kept_only_when_both_are_declared_on_the_exact_booking_shape(self):

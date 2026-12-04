@@ -323,6 +323,24 @@ bash scripts/run-target-database-runtime-preflight.sh --revoke-channex-batch-wor
 4. The batch grant and preflight.
 5. List one hotel in `PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS` (Aether first). This is a change of its own, reviewed when it is due.
 
+**Listing a hotel (step 5).** Terraform variable `channex_availability_batch_property_ids` in
+`infra/channex_claimed_scope.auto.tfvars.json`, empty by default. An empty list adds nothing to the
+next-api task definition. A listed hotel must be one of `channex_owned_property_ids`, with
+`channex_claimed_scope = "booking_ari"` (Terraform precondition). Before it reaches next-api:
+
+- tf-apply checks that every running next-api task uses an image on
+  `scripts/next-api-channex-batch-worker-images.txt` (`assert-planned-channex-claimed-image.py`),
+  then reruns `--preflight-channex-batch-worker` on the running image
+  (`planned-channex-availability-batch.py`). A missing grant fails before the rollout.
+- While a hotel is listed, every release (and its rollback image) must be on the batch list
+  (`assert-next-api-split-compatible-image.py`). Admit each new image there, as on the claimed and
+  delivery lists, or the release stops at the guard.
+- The worker pause keeps the list only next to the kept booking_ari pair and only for owned hotels;
+  otherwise it drops it (single-night sends). Canaries never carry it.
+
+**Undo:** set the list back to `[]` and apply. tf-apply redeploys next-api without the variable, and
+the hotel goes back to single-night sends. Leave the batch grant in place (see above).
+
 Revoke only while no hotel is listed **and** no hotel has ever sent a batch. Once a hotel has sent batches, the sync judges its nights by the batch tables. Without the grant, it would judge them by single-night sends only.
 
 ## Claimed booking staging canary (VAY-2108)

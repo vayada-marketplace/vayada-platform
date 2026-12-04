@@ -249,6 +249,22 @@ jobs:
             bash scripts/run-target-database-runtime-preflight.sh --preflight-channex-claimed-worker "${current_digest}"
           fi
 
+      # VAY-2565: a plan that lists hotels for batched availability reruns the batch worker preflight on
+      # the running image first, so a missing batch grant fails here instead of crash-looping next-api.
+      - name: Verify the Channex batch worker grant before listing hotels for batched availability
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra show -json tfplan > planned-channex-batch.json
+          availability_batch="$(python3 scripts/planned-channex-availability-batch.py planned-channex-batch.json)"
+          rm planned-channex-batch.json
+          if [ "$availability_batch" = "true" ]; then
+            current_digest="$(
+              python3 -c \
+                'import json; print(json.load(open("current-next-api-running-tasks.json"))["tasks"][0]["containers"][0]["imageDigest"])'
+            )"
+            bash scripts/run-target-database-runtime-preflight.sh --preflight-channex-batch-worker "${current_digest}"
+          fi
+
       - name: Preserve installed hotel setup caller
         run: |
           terraform -chdir=infra show -json tfplan > planned-setup-caller.json

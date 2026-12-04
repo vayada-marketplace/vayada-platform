@@ -85,6 +85,13 @@ def main() -> None:
             delivery = dict(line.split() for line in Path(__file__).with_name("next-api-channex-delivery-worker-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#"))
             if digest not in delivery.values():
                 fail("set channex_offer_ari_delivery_enabled false before deploying an image without Channex offer ARI delivery support")
+    # VAY-2565: while a hotel is listed for batched availability, the worker boundary needs the batch
+    # grant, which is admitted per image: only images on the batch list deploy (or roll back).
+    batch_secret = any(s.get("name") == "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS" for s in containers[0].get("secrets", []))
+    if batch_secret or any(e.get("name") == "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS" and e.get("value") for e in environment):
+        batch = dict(line.split() for line in Path(__file__).with_name("next-api-channex-batch-worker-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#"))
+        if batch_secret or digest not in batch.values():
+            fail("set channex_availability_batch_property_ids to [] before deploying an image without batched Channex availability support")
     print("next-api split launcher guard passed")
 
 

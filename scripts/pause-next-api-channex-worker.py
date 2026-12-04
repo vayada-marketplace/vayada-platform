@@ -18,6 +18,10 @@ VAY-2108 D3: ongoing offer ARI delivery (PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED=
 is kept only next to a kept booking_ari pair. Otherwise it is dropped (the app
 default is off): the app refuses delivery without a mutating ARI sync, so a
 paused pair with delivery left on would stop next-api from starting.
+
+VAY-2565: batched availability (PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS) is kept only next to a
+kept booking_ari pair, and only when it lists distinct owned hotels. Otherwise it is dropped (no hotel
+listed, single-night sends): the app refuses the list without a mutating ARI sync.
 """
 import json
 import os
@@ -41,7 +45,8 @@ CLAIMED_BOOKING_ENV = {
 }
 CLAIMED_ARI_ENV = {"PMS_CHANNEX_ARI_SYNC_MODE": "mutating", "PMS_CHANNEX_PROVISIONING_MODE": "mutating"}
 OFFER_ARI_DELIVERY_ENV = {"PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED": "true"}
-MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV}
+BATCH_IDS = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
+MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV, BATCH_IDS}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Staging and test properties in the production database (app migration 0432).
 RESERVED_PROPERTY_IDS = {
@@ -101,6 +106,21 @@ def offer_ari_delivery_settings(container, ari):
     return dict(OFFER_ARI_DELIVERY_ENV)
 
 
+def availability_batch_settings(container, booking, ari):
+    """The batch list when declared once next to a kept booking_ari pair and naming only distinct owned
+    hotels, else {} (dropped, so no hotel is listed)."""
+    values = environment_values(container).get(BATCH_IDS, set())
+    if not ari or len(values) != 1:
+        return {}
+    [value] = values
+    ids = value.split(",")
+    owned = booking[OWNED_IDS].split(",") if booking.get(OWNED_IDS) else []
+    if (not re.fullmatch(rf"{UUID}(?:,{UUID})*", value) or len(set(ids)) != len(ids)
+            or not set(ids) <= set(owned) or RESERVED_PROPERTY_IDS.intersection(ids)):
+        return {}
+    return {BATCH_IDS: value}
+
+
 def pause_worker(task):
     if task.get("family") != "vayada-next-api":
         raise ValueError("Unexpected next API task family")
@@ -115,7 +135,8 @@ def pause_worker(task):
     booking = claimed_booking_settings(container)
     ari = claimed_ari_settings(container, booking)
     settings = {**PAUSED_ENV, **(CONNECTION_ENV if connection_scope_declared(container) else {}),
-                **booking, **ari, **offer_ari_delivery_settings(container, ari)}
+                **booking, **ari, **offer_ari_delivery_settings(container, ari),
+                **availability_batch_settings(container, booking, ari)}
     container["environment"] = [e for e in container.get("environment", []) if e["name"] not in MANAGED_ENV]
     container["environment"].extend({"name": key, "value": value} for key, value in settings.items())
     return task

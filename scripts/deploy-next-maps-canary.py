@@ -234,6 +234,13 @@ def disable_offer_ari_delivery(container):
     container["secrets"] = [e for e in container.get("secrets", []) if e["name"] != "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED"]
 
 
+def disable_availability_batch(container):
+    """VAY-2565: a canary never sends batched Channex availability. Production may list its hotels
+    (PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS) with booking_ari; dropping the list means no hotel."""
+    container["environment"] = [e for e in container["environment"] if e["name"] != "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"]
+    container["secrets"] = [e for e in container.get("secrets", []) if e["name"] != "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"]
+
+
 def configure_channex_claimed_booking(container):
     """Pull-only booking sync for the synthetic property against staging Channex, no worker."""
     settings = {
@@ -626,6 +633,7 @@ def main():
     source["image"] = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/vayada-next-api@{digest}"
     disable_finance_export(source)
     disable_offer_ari_delivery(source)
+    disable_availability_batch(source)
     source["environment"] = [e for e in source["environment"] if e["name"] not in {"PUBLIC_HOTEL_PROFILE_SOURCE", "GOOGLE_NEARBY_ENABLED", "API_BACKGROUND_WORKERS_ENABLED"}]
     source["environment"] += [{"name": "PUBLIC_HOTEL_PROFILE_SOURCE", "value": "active_publication"}, {"name": "GOOGLE_NEARBY_ENABLED", "value": "true"}, {"name": "API_BACKGROUND_WORKERS_ENABLED", "value": "false"}]
     source["secrets"] = [e for e in source["secrets"] if e["name"] != "GOOGLE_PLACES_SERVER_API_KEY"]
