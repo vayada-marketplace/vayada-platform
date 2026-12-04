@@ -22,6 +22,11 @@ paused pair with delivery left on would stop next-api from starting.
 VAY-2565: batched availability (PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS) is kept only next to a
 kept booking_ari pair, and only when it lists distinct owned hotels. Otherwise it is dropped (no hotel
 listed, single-night sends): the app refuses the list without a mutating ARI sync.
+
+VAY-2605: the PMS Inbox message lists (PMS_CHANNEX_MESSAGE_PROPERTY_IDS and its subset
+PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS) are kept only next to a kept claimed booking shape, and only when
+they name distinct owned hotels (replies only message hotels). Otherwise both are dropped (no hotel
+listed, no OTA messages): the app refuses either list without the claimed scope.
 """
 import json
 import os
@@ -46,7 +51,10 @@ CLAIMED_BOOKING_ENV = {
 CLAIMED_ARI_ENV = {"PMS_CHANNEX_ARI_SYNC_MODE": "mutating", "PMS_CHANNEX_PROVISIONING_MODE": "mutating"}
 OFFER_ARI_DELIVERY_ENV = {"PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED": "true"}
 BATCH_IDS = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
-MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV, BATCH_IDS}
+MESSAGE_IDS = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS"
+MESSAGE_REPLY_IDS = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"
+MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV, BATCH_IDS,
+               MESSAGE_IDS, MESSAGE_REPLY_IDS}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Staging and test properties in the production database (app migration 0432).
 RESERVED_PROPERTY_IDS = {
@@ -121,6 +129,28 @@ def availability_batch_settings(container, booking, ari):
     return {BATCH_IDS: value}
 
 
+def message_settings(container, booking):
+    """The PMS Inbox message lists when each is declared at most once next to a kept claimed booking shape,
+    naming distinct owned hotels (replies a subset of messages), else {} (both dropped, so no hotel)."""
+    seen = environment_values(container)
+    messages, replies = seen.get(MESSAGE_IDS, set()), seen.get(MESSAGE_REPLY_IDS, set())
+    if not booking or len(messages) != 1 or len(replies) > 1:
+        return {}
+    owned = booking[OWNED_IDS].split(",") if booking.get(OWNED_IDS) else []
+    lists = {}
+    for name, values, allowed in ((MESSAGE_IDS, messages, owned), (MESSAGE_REPLY_IDS, replies, None)):
+        if not values:
+            continue
+        [value] = values
+        ids = value.split(",")
+        allowed = allowed if allowed is not None else lists[MESSAGE_IDS].split(",")
+        if (not re.fullmatch(rf"{UUID}(?:,{UUID})*", value) or len(set(ids)) != len(ids)
+                or not set(ids) <= set(allowed) or RESERVED_PROPERTY_IDS.intersection(ids)):
+            return {}
+        lists[name] = value
+    return lists
+
+
 def pause_worker(task):
     if task.get("family") != "vayada-next-api":
         raise ValueError("Unexpected next API task family")
@@ -136,7 +166,8 @@ def pause_worker(task):
     ari = claimed_ari_settings(container, booking)
     settings = {**PAUSED_ENV, **(CONNECTION_ENV if connection_scope_declared(container) else {}),
                 **booking, **ari, **offer_ari_delivery_settings(container, ari),
-                **availability_batch_settings(container, booking, ari)}
+                **availability_batch_settings(container, booking, ari),
+                **message_settings(container, booking)}
     container["environment"] = [e for e in container.get("environment", []) if e["name"] not in MANAGED_ENV]
     container["environment"].extend({"name": key, "value": value} for key, value in settings.items())
     return task

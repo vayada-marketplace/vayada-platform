@@ -130,6 +130,8 @@ class DeploymentGuards(unittest.TestCase):
                 {"name": "FINANCE_EXPORT_WORKER_PROPERTY_ID", "value": ""},
                 {"name": "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", "value": "true"},
                 {"name": "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS", "value": "66693053-997e-47d8-81e6-9297357cc58e"},
+                {"name": "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", "value": "66693053-997e-47d8-81e6-9297357cc58e"},
+                {"name": "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", "value": "66693053-997e-47d8-81e6-9297357cc58e"},
                 {"name": "API_BACKGROUND_WORKERS_ENABLED", "value": "true"}]
             source["secrets"].append({"name": "FINANCE_EXPORT_WORKER_DATABASE_URL",
                                       "valueFrom": "/vayada/prod/target-database-finance-export-worker-url"})
@@ -147,6 +149,9 @@ class DeploymentGuards(unittest.TestCase):
                 self.assertEqual(delivery, [{"name": "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", "value": "false"}])
                 # VAY-2565: no canary sends batched availability; the list is dropped (no hotel listed).
                 self.assertFalse(any(e["name"] == "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
+                                     for e in container["environment"] + container["secrets"]))
+                # VAY-2605: no canary imports or sends OTA messages; both lists are dropped.
+                self.assertFalse(any(e["name"] in {"PMS_CHANNEX_MESSAGE_PROPERTY_IDS", "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"}
                                      for e in container["environment"] + container["secrets"]))
                 self.assertIn({"name": "API_BACKGROUND_WORKERS_ENABLED", "value": "false"}, container["environment"])
                 self.assertEqual([payload["family"] for payload in registered], [api["FAMILY"]])

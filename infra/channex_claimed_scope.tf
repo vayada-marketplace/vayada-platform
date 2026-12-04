@@ -72,3 +72,41 @@ variable "channex_availability_batch_property_ids" {
     error_message = "channex_availability_batch_property_ids must be distinct lowercase UUIDs."
   }
 }
+
+# VAY-2605 (decisions 243 and 245): Booking.com and Airbnb guest messages in the PMS Inbox, per hotel.
+# PMS_CHANNEX_MESSAGE_PROPERTY_IDS: next-api imports a listed hotel's Channex message webhooks although
+# CHANNEX_WEBHOOK_INTAKE_MODE stays observe_only (bookings keep the pull). PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS
+# (a subset): staff of a listed hotel reply from the Inbox through Channex. PMS_CHANNEX_MESSAGING_MODE stays
+# observe_only (no install_messaging, no OTA actions). Both run on the API runtime login and need no grant.
+# A hotel is listed only among the owned hotels under the claimed scope (Terraform precondition; the app
+# refuses anything else at startup). Each hotel also needs its own Channex webhook with event mask
+# "message" (a Channex change, outside Terraform). An image without the lists ignores them. Empty adds
+# nothing to the task definition. Undo replies: take the hotel off the reply list and apply. Undo all:
+# switch the hotel's Channex webhook off (immediate), then empty both lists and apply.
+variable "channex_message_property_ids" {
+  type        = list(string)
+  default     = []
+  description = "Owned, claimed hotels whose Booking.com and Airbnb messages next-api imports into the PMS Inbox (PMS_CHANNEX_MESSAGE_PROPERTY_IDS)."
+
+  validation {
+    condition = (
+      alltrue([for id in var.channex_message_property_ids : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))]) &&
+      length(distinct(var.channex_message_property_ids)) == length(var.channex_message_property_ids)
+    )
+    error_message = "channex_message_property_ids must be distinct lowercase UUIDs."
+  }
+}
+
+variable "channex_message_reply_property_ids" {
+  type        = list(string)
+  default     = []
+  description = "Hotels on channex_message_property_ids whose staff reply to Booking.com and Airbnb guests from the PMS Inbox (PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS)."
+
+  validation {
+    condition = (
+      alltrue([for id in var.channex_message_reply_property_ids : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))]) &&
+      length(distinct(var.channex_message_reply_property_ids)) == length(var.channex_message_reply_property_ids)
+    )
+    error_message = "channex_message_reply_property_ids must be distinct lowercase UUIDs."
+  }
+}
