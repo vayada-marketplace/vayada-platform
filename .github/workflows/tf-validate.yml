@@ -89,6 +89,7 @@ on:
       - "scripts/next-api-channex-delivery-worker-images.txt"
       - "scripts/next-api-channex-batch-worker-images.txt"
       - "scripts/planned-channex-claimed-ari.py"
+      - "scripts/planned-channex-availability-batch.py"
       - "scripts/fixtures/channex-worker-database/**"
       - "scripts/assert-planned-channex-claimed-image.py"
       - "scripts/assert-next-api-split-compatible-image.py"

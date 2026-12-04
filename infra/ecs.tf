@@ -357,6 +357,9 @@ locals {
         { name = "PMS_CHANNEX_OWNED_PROPERTY_IDS", value = join(",", var.channex_owned_property_ids) },
         { name = "CHANNEX_ADMIN_MANUAL_BOOKING_SYNC_MODE", value = "target-owned" },
         { name = "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", value = tostring(var.channex_offer_ari_delivery_enabled) },
+        # VAY-2565: only while a hotel is listed, so an empty list leaves the task definition as it is.
+        ], length(var.channex_availability_batch_property_ids) == 0 ? [] : [
+        { name = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS", value = join(",", var.channex_availability_batch_property_ids) },
       ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
@@ -614,6 +617,14 @@ resource "aws_ecs_task_definition" "services" {
     precondition {
       condition     = each.key != "next-target-backend" || !var.channex_offer_ari_delivery_enabled || contains(["booking_ari"], var.channex_claimed_scope)
       error_message = "Channex offer ARI delivery requires channex_claimed_scope = booking_ari (a mutating ARI sync)."
+    }
+
+    precondition {
+      condition = each.key != "next-target-backend" || length(var.channex_availability_batch_property_ids) == 0 || (
+        contains(["booking_ari"], var.channex_claimed_scope) &&
+        length(setsubtract(toset(var.channex_availability_batch_property_ids), toset(var.channex_owned_property_ids))) == 0
+      )
+      error_message = "Batched Channex availability lists only owned hotels and requires channex_claimed_scope = booking_ari (a mutating ARI sync)."
     }
 
     precondition {

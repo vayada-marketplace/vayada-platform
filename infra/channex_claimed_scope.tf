@@ -49,3 +49,26 @@ variable "channex_offer_ari_delivery_enabled" {
   default     = false
   description = "Ongoing Channex offer ARI delivery for owned, claimed hotels on vayada-next-api; requires channex_claimed_scope = booking_ari."
 }
+
+# VAY-2565: batched Channex availability (PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS), per hotel,
+# Aether first, then Tiga. A listed hotel's availability goes to Channex as up to 100 values per send
+# instead of one night per send. The app refuses the list without a mutating ARI sync, and the worker
+# boundary then needs the batch grant (scripts/channex-management-worker-database.mjs
+# --grant-channex-batch-worker), so a hotel is listed only with booking_ari, only among the owned
+# hotels, and only while next-api runs an image on scripts/next-api-channex-batch-worker-images.txt:
+# tf-apply checks the running image and reruns the batch worker preflight before it rolls the list
+# out, and the deploy guard refuses an unlisted image while a hotel is listed. Empty adds nothing to
+# the task definition. Undo: empty the list and apply.
+variable "channex_availability_batch_property_ids" {
+  type        = list(string)
+  default     = []
+  description = "Owned, claimed hotels whose Channex availability next-api sends in batches (PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS); requires channex_claimed_scope = booking_ari."
+
+  validation {
+    condition = (
+      alltrue([for id in var.channex_availability_batch_property_ids : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))]) &&
+      length(distinct(var.channex_availability_batch_property_ids)) == length(var.channex_availability_batch_property_ids)
+    )
+    error_message = "channex_availability_batch_property_ids must be distinct lowercase UUIDs."
+  }
+}

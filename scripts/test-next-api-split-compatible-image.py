@@ -18,6 +18,18 @@ VAY_1512_RELEASE = "e8105bdd75df3e92a0e5e9b5f7e5c85a005c9378"
 VAY_1512_DIGEST = "sha256:b292f28ece5f94c46e4b601fdb9d87068d564a2e798b2124764d5a8fc854dfbd"
 
 
+BATCH_IDS = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
+AETHER = "66693053-997e-47d8-81e6-9297357cc58e"
+TIGA = "e69e1898-67ce-4d5f-95b8-ede41a44e336"
+
+
+def planned_next_api(environment):
+    definition = json.dumps([{"name": "vayada-next-api", "environment": environment}])
+    return {"planned_values": {"root_module": {"resources": [{
+        "address": 'aws_ecs_task_definition.services["next-target-backend"]',
+        "values": {"container_definitions": definition}}]}}}
+
+
 def run(service: str, repository: str, digest: str, tags: list[str], ongoing: bool | None = False, environment=None, secrets=None, current_image=None):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "image.json"
@@ -130,7 +142,8 @@ class CompatibleImageTest(unittest.TestCase):
     def test_skips_unrelated_service(self) -> None:
         self.assertEqual(run("pms-backend", "other", "tag", []).returncode, 0)
 
-    def scripts_with_claimed_images(self, directory: Path, digests: list[str], ari_digests: list[str] = (), delivery_digests: list[str] = ()) -> Path:
+    def scripts_with_claimed_images(self, directory: Path, digests: list[str], ari_digests: list[str] = (), delivery_digests: list[str] = (),
+                                    batch_digests: list[str] = ()) -> Path:
         for name in ("assert-next-api-split-compatible-image.py", "assert-planned-channex-claimed-image.py",
                      "next-api-split-compatible-images.txt", "next-api-ongoing-export-compatible-images.txt"):
             (directory / name).write_text((ROOT / "scripts" / name).read_text())
@@ -140,7 +153,45 @@ class CompatibleImageTest(unittest.TestCase):
             "# fixture\n" + "".join(f"{digest[7:47]} {digest}\n" for digest in ari_digests))
         (directory / "next-api-channex-delivery-worker-images.txt").write_text(
             "# fixture\n" + "".join(f"{digest[7:47]} {digest}\n" for digest in delivery_digests))
+        (directory / "next-api-channex-batch-worker-images.txt").write_text(
+            "# fixture\n" + "".join(f"{digest[7:47]} {digest}\n" for digest in batch_digests))
         return directory
+
+    def test_batched_availability_deploys_and_rolls_back_only_to_listed_images(self) -> None:
+        # VAY-2565: while a hotel is listed for batched availability, the digest must be on the batch worker list.
+        global CHECK
+        original = CHECK
+        claimed = [{"name": "FINANCE_EXPORT_WORKER_ENABLED", "value": "false"}, {"name": "PMS_CHANNEX_SCOPE", "value": "claimed"},
+                   {"name": "PMS_CHANNEX_ARI_SYNC_MODE", "value": "mutating"}]
+        listed = claimed + [{"name": BATCH_IDS, "value": AETHER}]
+        with tempfile.TemporaryDirectory() as directory:
+            CHECK = self.scripts_with_claimed_images(Path(directory), [DIGEST], [DIGEST]) / original.name
+            try:
+                result = run("next-target-backend", "vayada-next-api", DIGEST, [], environment=listed)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("set channex_availability_batch_property_ids to []", result.stderr)
+                # No hotel listed (absent or empty): the batch list is not consulted.
+                self.assertEqual(run("next-target-backend", "vayada-next-api", DIGEST, [], environment=claimed).returncode, 0)
+                empty = claimed + [{"name": BATCH_IDS, "value": ""}]
+                self.assertEqual(run("next-target-backend", "vayada-next-api", DIGEST, [], environment=empty).returncode, 0)
+            finally:
+                CHECK = original
+        with tempfile.TemporaryDirectory() as directory:
+            CHECK = self.scripts_with_claimed_images(Path(directory), [DIGEST, VAY_846_DIGEST], [DIGEST, VAY_846_DIGEST],
+                                                     batch_digests=[DIGEST]) / original.name
+            try:
+                result = run("next-target-backend", "vayada-next-api", DIGEST, [], environment=listed)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # The same check runs for the rollback digest: an image off the batch list is refused.
+                self.assertNotEqual(run("next-target-backend", "vayada-next-api", VAY_846_DIGEST, [], environment=listed).returncode, 0)
+                self.assertEqual(run("next-target-backend", "vayada-next-api", VAY_846_DIGEST, [], environment=claimed).returncode, 0)
+                # A secret never carries the list.
+                secret = [{"name": BATCH_IDS, "valueFrom": "x"}]
+                result = run("next-target-backend", "vayada-next-api", DIGEST, [], environment=claimed, secrets=secret)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("batched Channex availability", result.stderr)
+            finally:
+                CHECK = original
 
     def test_offer_ari_delivery_deploys_only_listed_images(self) -> None:
         # VAY-2108 D3: with delivery on, the digest must also be on the delivery-worker list.
@@ -265,6 +316,83 @@ class CompatibleImageTest(unittest.TestCase):
             result = check(planned)
             self.assertNotEqual(result.returncode, 0, planned)
             self.assertIn("claimed Channex ARI plan check failed", result.stderr)
+
+    def test_planned_batch_list_requires_a_listed_running_image(self) -> None:
+        # VAY-2565: tf-apply rolls a planned batch list out on the running image, which must be on the batch list.
+        def tasks(*digests):
+            return {"tasks": [{"containers": [{"name": "vayada-next-api", "imageDigest": d}]} for d in digests]}
+        claimed = [{"name": "PMS_CHANNEX_SCOPE", "value": "claimed"}, {"name": "PMS_CHANNEX_ARI_SYNC_MODE", "value": "mutating"}]
+        listed = claimed + [{"name": BATCH_IDS, "value": AETHER}]
+        with tempfile.TemporaryDirectory() as directory:
+            folder = self.scripts_with_claimed_images(Path(directory), [DIGEST, VAY_846_DIGEST], [DIGEST, VAY_846_DIGEST],
+                                                      batch_digests=[DIGEST])
+            def check(planned, running):
+                (folder / "plan.json").write_text(json.dumps(planned))
+                (folder / "running.json").write_text(json.dumps(running))
+                return subprocess.run(["python3", str(folder / "assert-planned-channex-claimed-image.py"),
+                                       str(folder / "plan.json"), str(folder / "running.json")], capture_output=True, text=True)
+            self.assertEqual(check(planned_next_api(listed), tasks(DIGEST)).returncode, 0)
+            self.assertEqual(check(planned_next_api(claimed), tasks(VAY_846_DIGEST)).returncode, 0)
+            self.assertEqual(check(planned_next_api(claimed + [{"name": BATCH_IDS, "value": ""}]), tasks(VAY_846_DIGEST)).returncode, 0)
+            for planned, running in ((planned_next_api(listed), tasks(VAY_846_DIGEST)), (planned_next_api(listed), tasks(DIGEST, VAY_846_DIGEST)),
+                                     (planned_next_api(listed), tasks()), (planned_next_api([{"name": BATCH_IDS, "value": AETHER}]), tasks(VAY_1512_DIGEST))):
+                result = check(planned, running)
+                self.assertNotEqual(result.returncode, 0, (planned, running))
+                self.assertIn("claimed Channex image check failed", result.stderr)
+            self.assertIn("batch-capable image", check(planned_next_api(listed), tasks(VAY_846_DIGEST)).stderr)
+
+    def test_planned_batch_list_is_read_from_the_plan(self) -> None:
+        # VAY-2565: tf-apply reruns the batch worker preflight exactly when the plan lists a hotel.
+        def check(planned):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "plan.json"
+                path.write_text(json.dumps(planned))
+                return subprocess.run(["python3", str(ROOT / "scripts/planned-channex-availability-batch.py"), str(path)],
+                                      capture_output=True, text=True)
+        claimed = [{"name": "PMS_CHANNEX_SCOPE", "value": "claimed"}, {"name": "PMS_CHANNEX_ARI_SYNC_MODE", "value": "mutating"}]
+        def batch(value):
+            return {"name": BATCH_IDS, "value": value}
+        for environment, expected in (([], "false"), (claimed, "false"), (claimed + [batch("")], "false"),
+                                      (claimed + [batch(AETHER)], "true"), (claimed + [batch(f"{AETHER},{TIGA}")], "true")):
+            result = check(planned_next_api(environment))
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, expected), (environment, result.stderr))
+        for planned in ({"planned_values": {}}, {"planned_values": {"root_module": {"resources": []}}},
+                        planned_next_api(claimed + [batch(AETHER.upper())]), planned_next_api(claimed + [batch(f"{AETHER},")]),
+                        planned_next_api(claimed + [batch(AETHER), batch(TIGA)])):
+            result = check(planned)
+            self.assertNotEqual(result.returncode, 0, planned)
+            self.assertIn("Channex batch plan check failed", result.stderr)
+
+    def test_held_next_api_refuses_a_changed_batch_list_before_the_apply(self) -> None:
+        # VAY-2565: while next-api is held, a listing (or its undo) would never reach it; tf-apply fails first.
+        def check(planned, serving):
+            with tempfile.TemporaryDirectory() as directory:
+                plan_path, serving_path = Path(directory) / "plan.json", Path(directory) / "serving.json"
+                plan_path.write_text(json.dumps(planned))
+                serving_path.write_text(json.dumps(serving))
+                return subprocess.run(["python3", str(ROOT / "scripts/planned-channex-availability-batch.py"), str(plan_path),
+                                       "--held", str(serving_path)], capture_output=True, text=True)
+        def serving(environment, secrets=()):
+            return {"taskDefinition": {"containerDefinitions": [{"name": "vayada-next-api", "environment": environment,
+                                                                 "secrets": list(secrets)}]}}
+        claimed = [{"name": "PMS_CHANNEX_SCOPE", "value": "claimed"}, {"name": "PMS_CHANNEX_ARI_SYNC_MODE", "value": "mutating"}]
+        aether = [{"name": BATCH_IDS, "value": AETHER}]
+        both = [{"name": BATCH_IDS, "value": f"{AETHER},{TIGA}"}]
+        # Unchanged lists pass, so unrelated infra applies during a hold.
+        for planned, current in ((claimed, claimed), (claimed + aether, claimed + aether), (claimed, claimed + [{"name": BATCH_IDS, "value": ""}])):
+            result = check(planned_next_api(planned), serving(current))
+            self.assertEqual(result.returncode, 0, (planned, current, result.stderr))
+        # Listing, the undo, or another hotel during a hold fail before the apply.
+        for planned, current in ((claimed + aether, claimed), (claimed, claimed + aether), (claimed + both, claimed + aether)):
+            result = check(planned_next_api(planned), serving(current))
+            self.assertNotEqual(result.returncode, 0, (planned, current))
+            self.assertIn("resume next-api first", result.stderr)
+        # An unreadable serving definition or a list from a secret fails closed.
+        for current in ({"taskDefinition": {}}, serving(claimed, [{"name": BATCH_IDS, "valueFrom": "x"}]),
+                        {"taskDefinition": {"containerDefinitions": []}}):
+            result = check(planned_next_api(claimed), current)
+            self.assertNotEqual(result.returncode, 0, current)
+            self.assertIn("unreadable", result.stderr)
 
     def test_channex_image_lists_nest_in_the_split_list(self) -> None:
         # VAY-2108: every claimed-ARI image is claimed-capable, every claimed-capable and claimed-worker image is
