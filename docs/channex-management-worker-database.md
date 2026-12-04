@@ -339,7 +339,10 @@ next-api task definition. A listed hotel must be one of `channex_owned_property_
   otherwise it drops it (single-night sends). Canaries never carry it.
 
 **Undo:** set the list back to `[]` and apply. tf-apply redeploys next-api without the variable, and
-the hotel goes back to single-night sends. Leave the batch grant in place (see above).
+the hotel goes back to single-night sends; its next sync first settles a batch that is still open.
+Leave the batch grant in place (see above). While next-api is held, tf-apply refuses any change to the
+list before applying (a held API keeps, and a resume copies, its serving task definition): resume
+next-api first, then apply, and check the serving task definition afterwards.
 
 Revoke only while no hotel is listed **and** no hotel has ever sent a batch. Once a hotel has sent batches, the sync judges its nights by the batch tables. Without the grant, it would judge them by single-night sends only.
 

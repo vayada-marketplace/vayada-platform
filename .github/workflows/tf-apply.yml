@@ -251,11 +251,23 @@ jobs:
 
       # VAY-2565: a plan that lists hotels for batched availability reruns the batch worker preflight on
       # the running image first, so a missing batch grant fails here instead of crash-looping next-api.
+      # While next-api is held, the planned list must equal the serving one: a held API keeps (and a
+      # resume copies) its serving task definition, so a listing or its undo would never reach it.
       - name: Verify the Channex batch worker grant before listing hotels for batched availability
         run: |
           set -euo pipefail
           terraform -chdir=infra show -json tfplan > planned-channex-batch.json
           availability_batch="$(python3 scripts/planned-channex-availability-batch.py planned-channex-batch.json)"
+          hold_active="$(PYTHONPATH=scripts python3 - <<'PY'
+          from coordinated_release import Aws, CommandRunner, active_hold, load_config
+          config = load_config()
+          aws = Aws(CommandRunner(), config)
+          print("true" if active_hold(aws, config, "next-target-backend") else "false")
+          PY
+          )"
+          if [ "$hold_active" = true ]; then
+            python3 scripts/planned-channex-availability-batch.py planned-channex-batch.json --held current-next-api-task-definition.json
+          fi
           rm planned-channex-batch.json
           if [ "$availability_batch" = "true" ]; then
             current_digest="$(

@@ -363,6 +363,37 @@ class CompatibleImageTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, planned)
             self.assertIn("Channex batch plan check failed", result.stderr)
 
+    def test_held_next_api_refuses_a_changed_batch_list_before_the_apply(self) -> None:
+        # VAY-2565: while next-api is held, a listing (or its undo) would never reach it; tf-apply fails first.
+        def check(planned, serving):
+            with tempfile.TemporaryDirectory() as directory:
+                plan_path, serving_path = Path(directory) / "plan.json", Path(directory) / "serving.json"
+                plan_path.write_text(json.dumps(planned))
+                serving_path.write_text(json.dumps(serving))
+                return subprocess.run(["python3", str(ROOT / "scripts/planned-channex-availability-batch.py"), str(plan_path),
+                                       "--held", str(serving_path)], capture_output=True, text=True)
+        def serving(environment, secrets=()):
+            return {"taskDefinition": {"containerDefinitions": [{"name": "vayada-next-api", "environment": environment,
+                                                                 "secrets": list(secrets)}]}}
+        claimed = [{"name": "PMS_CHANNEX_SCOPE", "value": "claimed"}, {"name": "PMS_CHANNEX_ARI_SYNC_MODE", "value": "mutating"}]
+        aether = [{"name": BATCH_IDS, "value": AETHER}]
+        both = [{"name": BATCH_IDS, "value": f"{AETHER},{TIGA}"}]
+        # Unchanged lists pass, so unrelated infra applies during a hold.
+        for planned, current in ((claimed, claimed), (claimed + aether, claimed + aether), (claimed, claimed + [{"name": BATCH_IDS, "value": ""}])):
+            result = check(planned_next_api(planned), serving(current))
+            self.assertEqual(result.returncode, 0, (planned, current, result.stderr))
+        # Listing, the undo, or another hotel during a hold fail before the apply.
+        for planned, current in ((claimed + aether, claimed), (claimed, claimed + aether), (claimed + both, claimed + aether)):
+            result = check(planned_next_api(planned), serving(current))
+            self.assertNotEqual(result.returncode, 0, (planned, current))
+            self.assertIn("resume next-api first", result.stderr)
+        # An unreadable serving definition or a list from a secret fails closed.
+        for current in ({"taskDefinition": {}}, serving(claimed, [{"name": BATCH_IDS, "valueFrom": "x"}]),
+                        {"taskDefinition": {"containerDefinitions": []}}):
+            result = check(planned_next_api(claimed), current)
+            self.assertNotEqual(result.returncode, 0, current)
+            self.assertIn("unreadable", result.stderr)
+
     def test_channex_image_lists_nest_in_the_split_list(self) -> None:
         # VAY-2108: every claimed-ARI image is claimed-capable, every claimed-capable and claimed-worker image is
         # split-compatible; a line is "<app sha> <digest>". Admitting an image means adding it to each list it needs.
