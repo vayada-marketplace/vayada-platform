@@ -351,6 +351,12 @@ locals {
         # connect page. Removing both lines turns /mcp off again.
         { name = "MCP_RESOURCE_URL", value = "https://mcp.vayada.com/mcp" },
         { name = "MCP_AUTHORIZATION_SERVER", value = "https://promising-palace-70.authkit.app" },
+        # VAY-2528: AI changes (Ask first). Starts the Yes/No routes behind the PMS one-tap page, the
+        # one executor and its recovery job (VAY-2524). An AI may ask for a change only where staff
+        # list the account under "AI changes" in Vayada Admin > AI budgets (platform.ai_switches, off
+        # for every account by default), and only the person's Yes on the PMS page makes it.
+        # Removing this line turns AI changes off again: waiting changes can then not be answered.
+        { name = "AI_CHANGES_ENABLED", value = "true" },
         { name = "AUTH_BOOKING_ADMIN_SUCCESS_URL", value = "https://next-booking-admin.vayada.com/dashboard" },
         { name = "AUTH_BOOKING_ADMIN_LOGOUT_URL", value = "https://next-booking-admin.vayada.com/login" },
         ], var.channex_claimed_scope == "off" ? [] : [
