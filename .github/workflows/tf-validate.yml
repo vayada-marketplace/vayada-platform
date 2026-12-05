@@ -107,6 +107,11 @@ on:
       - "scripts/fixtures/finance-folio-kms/**"
       - "docs/finance-folio-kms-steady-state-policy.template.json"
       - "docs/finance-folio-kms-fingerprint-steady-state-policy.template.json"
+      - "scripts/guard-kms-key-creates.sh"
+      - "scripts/test-guard-kms-key-creates.sh"
+      - "scripts/bootstrap-concierge-token-kms.sh"
+      - "scripts/test-bootstrap-concierge-token-kms.sh"
+      - "docs/concierge-token-kms-steady-state-policy.template.json"
       - "scripts/validate-auth-gateway-contract.sh"
       - "scripts/check-migration-rehearsal-media.sh"
       - "scripts/test-migration-rehearsal-media.sh"
@@ -386,6 +391,8 @@ jobs:
           bash scripts/assert-finance-folio-kms-contract.sh
           bash -n scripts/bootstrap-finance-folio-kms.sh
           bash scripts/test-bootstrap-finance-folio-kms.sh
+          bash -n scripts/bootstrap-concierge-token-kms.sh
+          bash scripts/test-bootstrap-concierge-token-kms.sh
           python3 scripts/test-target-database-credential-split.py
           python3 scripts/test-target-database-split-deployment-ready.py
           bash -n scripts/run-target-database-runtime-preflight.sh
@@ -422,6 +429,8 @@ jobs:
           bash scripts/test-finance-folio-kms-plan-guard.sh
           bash -n scripts/guard-finance-folio-kms-plan.sh
           bash scripts/test-finance-folio-kms-phase-guard.sh
+          bash -n scripts/guard-kms-key-creates.sh
+          bash scripts/test-guard-kms-key-creates.sh
           node --check scripts/vay2017-rehearsal-metadata.mjs
           node --test scripts/test-vay2017-rehearsal-metadata.mjs
           node --test scripts/test-vay2042-source-catalog.mjs

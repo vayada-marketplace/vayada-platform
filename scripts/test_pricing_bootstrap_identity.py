@@ -289,7 +289,7 @@ resource "aws_iam_role" "github_actions_platform_deploy" {
 ''' + provider.replace('provider "aws" {', 'provider "aws" {\n  region = "eu-west-1"') + "\n" +
             "\n".join(f'resource "aws_kms_key" "{name}" {{ count = 0 }}' for name in (
                 "finance_folio_recipient", "finance_folio_recipient_fingerprint", "finance_bank_transfer",
-                "migration_rehearsal_application", "migration_rehearsal_inbox_application")))
+                "migration_rehearsal_application", "migration_rehearsal_inbox_application", "concierge_token")))
         with patch.object(type(self), "fixture", fixture):
             self.run_tf("init", "-backend=false", "-lockfile=readonly",
                         "-plugin-dir=" + str(IDENTITY / ".terraform/providers"))
@@ -723,7 +723,7 @@ resource "aws_iam_role" "github_actions_platform_deploy" {
         expected.update("arn:aws:ssm:eu-west-1:269416271598:parameter" + name
                         for name in re.findall(r'^  name\s*=\s*"(/vayada/[^"$]+)"', source, re.M))
         self.assertEqual(set(parameters["Resource"]), expected)
-        self.assertEqual(len(expected), 35)
+        self.assertEqual(len(expected), 36)
         declarations = {(path.name, name) for path in (ROOT / "infra").glob("*.tf")
                         for name in re.findall(r'resource "aws_ssm_parameter" "([^"]+)"', path.read_text())}
         self.assertEqual(declarations, {("ssm.tf", name) for name in

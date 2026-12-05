@@ -35,6 +35,7 @@ locals {
       [for key in aws_kms_key.finance_folio_recipient : key.arn],
       [for key in aws_kms_key.finance_folio_recipient_fingerprint : key.arn],
       [for key in aws_kms_key.finance_bank_transfer : key.arn],
+      [for key in aws_kms_key.concierge_token : key.arn],
       [for key in aws_kms_key.migration_rehearsal_application : key.arn],
       [for key in aws_kms_key.migration_rehearsal_inbox_application : key.arn],
     ))
