@@ -289,7 +289,7 @@ resource "aws_iam_role" "github_actions_platform_deploy" {
 ''' + provider.replace('provider "aws" {', 'provider "aws" {\n  region = "eu-west-1"') + "\n" +
             "\n".join(f'resource "aws_kms_key" "{name}" {{ count = 0 }}' for name in (
                 "finance_folio_recipient", "finance_folio_recipient_fingerprint", "finance_bank_transfer",
-                "migration_rehearsal_application", "migration_rehearsal_inbox_application")))
+                "migration_rehearsal_application", "migration_rehearsal_inbox_application", "concierge_token")))
         with patch.object(type(self), "fixture", fixture):
             self.run_tf("init", "-backend=false", "-lockfile=readonly",
                         "-plugin-dir=" + str(IDENTITY / ".terraform/providers"))
