@@ -8,6 +8,7 @@ on:
       - ".github/workflows/tf-apply.yml"
       - "scripts/assert-terraform-protected-resources.sh"
       - "scripts/guard-finance-folio-kms-plan.sh"
+      - "scripts/guard-kms-key-creates.sh"
 
 permissions:
   id-token: write
@@ -58,6 +59,7 @@ jobs:
           TF_VAR_smtp_password: ${{ secrets.TF_VAR_SMTP_PASSWORD }}
           TF_VAR_resend_api_key: ${{ secrets.TF_VAR_RESEND_API_KEY }}
           TF_VAR_resend_webhook_secret: ${{ secrets.TF_VAR_RESEND_WEBHOOK_SECRET }}
+          TF_VAR_meta_concierge_app_secret: ${{ secrets.TF_VAR_META_CONCIERGE_APP_SECRET }}
           TF_VAR_stripe_secret_key: ${{ secrets.TF_VAR_STRIPE_SECRET_KEY }}
           TF_VAR_next_stripe_test_secret_key: ${{ secrets.TF_VAR_NEXT_STRIPE_TEST_SECRET_KEY }}
           TF_VAR_stripe_publishable_key: ${{ secrets.TF_VAR_STRIPE_PUBLISHABLE_KEY }}
@@ -94,6 +96,12 @@ jobs:
         run: bash ../scripts/guard-finance-folio-kms-plan.sh tfplan plan
         working-directory: infra
 
+      - name: Guard KMS key creates
+        id: kms_creates
+        if: always() && steps.plan.outcome == 'success'
+        run: bash ../scripts/guard-kms-key-creates.sh tfplan
+        working-directory: infra
+
       - name: Post plan to PR
         uses: actions/github-script@v9
         if: always()
@@ -105,6 +113,7 @@ jobs:
             const output = `#### Terraform Plan \`${{ steps.plan.outcome }}\`
 
             Protected-resource guard: \`${{ steps.protected_resources.outcome }}\`
+            KMS create guard: \`${{ steps.kms_creates.outcome }}\`
 
             <details><summary>Show Plan</summary>
 

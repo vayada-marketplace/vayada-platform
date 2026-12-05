@@ -727,6 +727,9 @@ The deploy role must never receive pre-ARN `kms:CreateKey` or key-wildcard
 allows only the reviewed diagnostic plan (6 add, 0 change, 1 task-definition
 destroy). Production apply rejects every Finance KMS change until an administrator
 runs both resumable bootstraps with production `TF_VAR_*` values loaded.
+New keys follow the same rule: an administrator creates them and Terraform imports them.
+`scripts/guard-kms-key-creates.sh` fails any PR plan or apply that would create a KMS key or alias.
+The Concierge token key uses this path: see `docs/concierge-token-kms-bootstrap.md`.
 
 The script requires the database/JWT values plus the target database, WorkOS API,
 webhook and issuer values, auth cookie, Resend, Stripe secret/webhook, and
