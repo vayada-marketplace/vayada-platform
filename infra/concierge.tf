@@ -178,3 +178,14 @@ resource "aws_iam_role_policy" "next_api_concierge_token_kms" {
     ]
   })
 }
+
+# The key and alias that scripts/bootstrap-concierge-token-kms.sh created on 2026-12-05.
+import {
+  to = aws_kms_key.concierge_token["v1"]
+  id = "3686b212-40a2-481c-8f63-88dba4708262"
+}
+
+import {
+  to = aws_kms_alias.concierge_token_current
+  id = "alias/vayada/prod/concierge-token-current"
+}
