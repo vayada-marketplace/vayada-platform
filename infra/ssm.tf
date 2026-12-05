@@ -33,9 +33,7 @@ locals {
 
   resend_receipts_enabled = nonsensitive(var.resend_webhook_secret != "")
   prod_next_api_ssm_secrets = merge(local.prod_next_api_required_ssm_secrets,
-    local.resend_receipts_enabled ? { "resend-webhook-secret" = var.resend_webhook_secret } : {},
-    # VAY-2539: Concierge (concierge.tf).
-    nonsensitive(var.meta_concierge_app_secret != "") ? { "meta-concierge-app-secret" = var.meta_concierge_app_secret } : {},
+    local.resend_receipts_enabled ? { "resend-webhook-secret" = var.resend_webhook_secret } : {}
   )
 
   prod_ssm_secrets = merge(local.prod_core_ssm_secrets, local.prod_next_api_ssm_secrets)
