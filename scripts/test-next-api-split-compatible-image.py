@@ -21,6 +21,10 @@ VAY_1512_DIGEST = "sha256:b292f28ece5f94c46e4b601fdb9d87068d564a2e798b2124764d5a
 BATCH_IDS = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
 AETHER = "66693053-997e-47d8-81e6-9297357cc58e"
 TIGA = "e69e1898-67ce-4d5f-95b8-ede41a44e336"
+MESSAGE_IDS = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS"
+MESSAGE_REPLY_IDS = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"
+BATCH_42_DIGEST = "sha256:1ed5bd83abc515e1d8756ae18754be3a21d70f3f42aba197a2b053f2886fda9a"
+BATCH_43_DIGEST = "sha256:3fad831e2515bf8d6f84c8019433555a5d8f4988673c12450434a67d67b29cb6"
 
 
 def planned_next_api(environment):
@@ -190,6 +194,45 @@ class CompatibleImageTest(unittest.TestCase):
                 result = run("next-target-backend", "vayada-next-api", DIGEST, [], environment=claimed, secrets=secret)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("batched Channex availability", result.stderr)
+            finally:
+                CHECK = original
+
+    def test_message_lists_deploy_and_roll_back_only_to_images_from_batch_42(self) -> None:
+        # VAY-2605: while a hotel is on a message list, only images listed from batch 42 on deploy or roll back.
+        global CHECK
+        original = CHECK
+        claimed = [{"name": "FINANCE_EXPORT_WORKER_ENABLED", "value": "false"}, {"name": "PMS_CHANNEX_SCOPE", "value": "claimed"}]
+        listed = claimed + [{"name": MESSAGE_IDS, "value": f"{TIGA},{AETHER}"}, {"name": MESSAGE_REPLY_IDS, "value": f"{TIGA},{AETHER}"}]
+        with tempfile.TemporaryDirectory() as directory:
+            CHECK = self.scripts_with_claimed_images(Path(directory), [DIGEST, BATCH_42_DIGEST, BATCH_43_DIGEST]) / original.name
+            try:
+                for digest in (BATCH_42_DIGEST, BATCH_43_DIGEST):
+                    result = run("next-target-backend", "vayada-next-api", digest, [], environment=listed)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                # Rolling back to an image from before batch 42 is refused while a hotel is listed.
+                result = run("next-target-backend", "vayada-next-api", DIGEST, [], environment=listed)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("set channex_message_property_ids and channex_message_reply_property_ids to []", result.stderr)
+                self.assertIn("messaging_app_installed false", result.stderr)
+                # Either list alone guards.
+                replies = claimed + [{"name": MESSAGE_REPLY_IDS, "value": TIGA}]
+                self.assertNotEqual(run("next-target-backend", "vayada-next-api", DIGEST, [], environment=replies).returncode, 0)
+                # No hotel listed (absent or empty): any claimed image deploys.
+                self.assertEqual(run("next-target-backend", "vayada-next-api", DIGEST, [], environment=claimed).returncode, 0)
+                empty = claimed + [{"name": MESSAGE_IDS, "value": ""}, {"name": MESSAGE_REPLY_IDS, "value": ""}]
+                self.assertEqual(run("next-target-backend", "vayada-next-api", DIGEST, [], environment=empty).returncode, 0)
+                # A secret never carries the lists.
+                secret = [{"name": MESSAGE_IDS, "valueFrom": "x"}]
+                result = run("next-target-backend", "vayada-next-api", BATCH_43_DIGEST, [], environment=claimed, secrets=secret)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Booking.com/Airbnb messages support", result.stderr)
+            finally:
+                CHECK = original
+        with tempfile.TemporaryDirectory() as directory:
+            # A claimed list without the batch 42 image refuses every image while a hotel is listed.
+            CHECK = self.scripts_with_claimed_images(Path(directory), [DIGEST, BATCH_43_DIGEST]) / original.name
+            try:
+                self.assertNotEqual(run("next-target-backend", "vayada-next-api", BATCH_43_DIGEST, [], environment=listed).returncode, 0)
             finally:
                 CHECK = original
 
@@ -411,6 +454,8 @@ class CompatibleImageTest(unittest.TestCase):
         self.assertTrue(listed("next-api-channex-delivery-worker-images.txt") <= split)
         # VAY-2565: the batch worker list (images whose boundary accepts the post-0561 database) too.
         self.assertTrue(listed("next-api-channex-batch-worker-images.txt") <= split)
+        # VAY-2605: the message guard counts from the batch 42 image, which must stay on the claimed list.
+        self.assertIn(BATCH_42_DIGEST, {digest for _, digest in claimed})
 
     def test_logo_image_has_split_and_ongoing_export_attestations(self):
         source = "3efb2195a823f40b7cd5a716db5bf08ac3fe90ad"

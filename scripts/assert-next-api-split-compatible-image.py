@@ -17,6 +17,13 @@ COMPATIBLE_IMAGES = dict(
 )
 
 
+# VAY-2605: release batch 42 (app 1a0b372c2) is the first next-api image with the Booking.com/Airbnb message
+# lists and the Inbox reply gate. The claimed image list grows in release order, so every image listed from
+# this one on supports them.
+FIRST_MESSAGE_IMAGE = "sha256:1ed5bd83abc515e1d8756ae18754be3a21d70f3f42aba197a2b053f2886fda9a"
+MESSAGE_LISTS = ("PMS_CHANNEX_MESSAGE_PROPERTY_IDS", "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS")
+
+
 def fail(message: str) -> None:
     raise SystemExit(f"next-api split launcher guard failed: {message}")
 
@@ -92,6 +99,15 @@ def main() -> None:
         batch = dict(line.split() for line in Path(__file__).with_name("next-api-channex-batch-worker-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#"))
         if batch_secret or digest not in batch.values():
             fail("set channex_availability_batch_property_ids to [] before deploying an image without batched Channex availability support")
+    # VAY-2605: while a hotel is on the message lists, its Channex connection has the Messages app flag
+    # (0564) and staff reply from the Inbox. An older image ignores the lists and offers a reply box that
+    # fails on send, so only images from release batch 42 on deploy (or roll back).
+    message_secret = any(s.get("name") in MESSAGE_LISTS for s in containers[0].get("secrets", []))
+    if message_secret or any(e.get("name") in MESSAGE_LISTS and e.get("value") for e in environment):
+        claimed_order = [line.split()[1] for line in Path(__file__).with_name("next-api-channex-claimed-compatible-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#")]
+        supported = claimed_order[claimed_order.index(FIRST_MESSAGE_IMAGE):] if FIRST_MESSAGE_IMAGE in claimed_order else []
+        if message_secret or digest not in supported:
+            fail("set channex_message_property_ids and channex_message_reply_property_ids to [] and set messaging_app_installed false on those hotels' Channex connections before deploying an image without Booking.com/Airbnb messages support")
     print("next-api split launcher guard passed")
 
 
