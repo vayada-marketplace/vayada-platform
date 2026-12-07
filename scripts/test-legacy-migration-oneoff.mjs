@@ -1019,3 +1019,267 @@ esac
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// VAY-2605: the Channex message backfill runs the apps/api CLI as the next-api runtime login, never the migration owner.
+const RUNTIME_ENV = {
+  VAYADA_DB_RDS_CA_BUNDLE: CA, LEGACY_MIGRATION_TLS_PRELOAD: TLS_PRELOAD,
+  TARGET_DATABASE_URL: `postgresql://vayada_next_api_runtime:pw@${PROD_HOST}:5432/vayada_target_prod?sslmode=require`,
+  CHANNEX_API_KEY: 'not_a_real_key', CHANNEX_API_BASE_URL: 'https://app.channex.io',
+};
+
+test('the dispatcher runs the Channex message backfill CLI from apps/api with the runtime login only', () => {
+  assert.match(dispatcher, /'pms:channex:message-backfill': \['pms', 'channexMessageBackfill\.js'\]/);
+  const dir = mkdtempSync(join(tmpdir(), 'channex-message-backfill-dispatch-'));
+  try {
+    writeFileSync(join(dir, 'stub.cjs'), `const cp = require('node:child_process');
+cp.spawnSync = (file, argv, options) => { console.log(JSON.stringify({ argv: argv.slice(2), urls: Object.keys(options.env).filter((k) => k.endsWith('DATABASE_URL')).sort(), target: options.env.TARGET_DATABASE_URL, key: options.env.CHANNEX_API_KEY, base: options.env.CHANNEX_API_BASE_URL, tls: JSON.parse(options.env.LEGACY_MIGRATION_TLS) })); return { status: 0 }; };
+require('node:module').syncBuiltinESMExports();`);
+    const args = JSON.stringify(['--approval-ref', 'VAY-2605', '--departing-from', '2026-12-07', '--property-id', '00000000-0000-4000-8000-000000000001']);
+    const result = dispatch('pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args }, ['--require', join(dir, 'stub.cjs')]);
+    assert.equal(result.status, 0, result.stderr);
+    const [start, run] = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(start, { status: 'START', command: 'pms:channex:message-backfill', flags: ['--approval-ref', '--departing-from', '--property-id'] });
+    assert.deepEqual(run.argv, ['/app/apps/api/dist/cli/channexMessageBackfill.js', ...JSON.parse(args)]);
+    assert.deepEqual(run.urls, ['TARGET_DATABASE_URL']);
+    assert.match(run.target, new RegExp(`^postgresql://vayada_next_api_runtime:pw@${PROD_HOST}:5432/vayada_target_prod\\?sslmode=verify-full&sslrootcert=`));
+    assert.deepEqual([run.key, run.base], [RUNTIME_ENV.CHANNEX_API_KEY, 'https://app.channex.io']);
+    assert.equal(run.tls.cliDir, '/app/apps/api/dist/cli');
+    assert.deepEqual(run.tls.hosts, [PROD_HOST]);
+    rmSync(join(run.tls.ca, '..'), { recursive: true, force: true });
+
+    for (const [kind, env, code] of [
+      // The backfill never runs in a target, source or identity task, and pms tasks run nothing else.
+      ['target', { ...DB_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args }, 'command_not_allowed_for_task'],
+      ['identity', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args }, 'command_not_allowed_for_task'],
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'target:migration-status', LEGACY_MIGRATION_ARGS: '[]' }, 'command_not_allowed_for_task'],
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'identity:workos:user-resync', LEGACY_MIGRATION_ARGS: '[]' }, 'command_not_allowed_for_task'],
+      // Only the runtime login, and no other database URL next to it.
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args, TARGET_DATABASE_URL: DB_ENV.TARGET_DATABASE_URL }, 'database_url_not_pinned'],
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args, TARGET_DATABASE_URL: RUNTIME_ENV.TARGET_DATABASE_URL.replace(PROD_HOST, RESTORE_HOST) }, 'database_url_not_pinned'],
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args, TARGET_DATABASE_URL: '' }, 'database_url_not_pinned'],
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args, AUTH_DATABASE_URL: IDENTITY_ENV.AUTH_DATABASE_URL }, 'unexpected_database_url'],
+      ['pms', { ...RUNTIME_ENV, LEGACY_MIGRATION_COMMAND: 'pms:channex:message-backfill', LEGACY_MIGRATION_ARGS: args, LEGACY_MIGRATION_TLS_PRELOAD: '' }, 'tls_preload_invalid'],
+    ]) {
+      const refused = dispatch(kind, env, ['--require', join(dir, 'stub.cjs')]);
+      assert.equal(refused.status, 64, `${kind} ${env.LEGACY_MIGRATION_COMMAND} ${refused.stdout}`);
+      assert.deepEqual(JSON.parse(refused.stderr), { status: 'REFUSED', code });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('channex message backfill plans the CLI dry run as the runtime login, then applies exactly that plan', () => {
+  const root = mkdtempSync(join(tmpdir(), 'channex-message-backfill-'));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    mkdirSync(join(root, 'rehearsal'));
+    for (const name of ['legacy-migration-oneoff.sh', 'legacy-migration-oneoff.mjs', 'legacy-migration-tls.cjs', 'next-api-split-compatible-images.txt'])
+      copyFileSync(new URL(`./${name}`, import.meta.url), join(root, 'scripts', name));
+    copyFileSync(new URL('../rehearsal/rds-ca-rsa2048-g1.pem', import.meta.url), join(root, 'rehearsal/rds-ca-rsa2048-g1.pem'));
+    const evidence = join(root, 'evidence');
+    mkdirSync(evidence, { mode: 0o700 });
+    const OTHER_DIGEST = readFileSync(new URL('./next-api-split-compatible-images.txt', import.meta.url), 'utf8').trim().split('\n').map((line) => line.split(' ')[1]).filter((digest) => digest !== DIGEST).at(-1);
+    const CLI_SHA = 'b'.repeat(64);
+    const REF = 'VAY-2605';
+    const FROM = '2026-12-07';
+    const TIGA = '00000000-0000-4000-8000-00000000000b';
+    const AETHER = '00000000-0000-4000-8000-00000000000a';
+    const IDS = `${TIGA},${AETHER}`;
+    const state = (name, value) => writeFileSync(join(root, name), value);
+    state('account', '269416271598');
+    state('digest', DIGEST);
+    state('exit', '0');
+    state('network', '{"awsvpcConfiguration":{"subnets":["subnet-1"]}}');
+    const cliLines = (lines) => state('events', JSON.stringify({ events: lines.map((message) => ({ message })), nextForwardToken: 'f/1' }));
+    const planLine = (overrides = {}) => JSON.stringify({ planSha256: CLI_SHA, applied: false, approvalRef: REF, plan: { totals: { threadsToCreate: 96, messagesToInsert: 263 } }, ...overrides });
+    const applyLine = (overrides = {}) => JSON.stringify({ planSha256: CLI_SHA, applied: true, approvalRef: REF, result: { threadsCreated: 96, messagesInserted: 263 }, ...overrides });
+    const progressLine = JSON.stringify({ progress: { thread: 'abcdef12', inserted: 3, duplicates: 0 } });
+    const marker = (sha = CLI_SHA) => `CHANNEX_MESSAGE_BACKFILL_COMPLETE planSha256=${sha} threadsCreated=96 threadsExtended=0 messagesInserted=263 duplicates=0`;
+    mkdirSync(join(root, 'bin'));
+    writeFileSync(join(root, 'bin/aws'), `#!/usr/bin/env bash
+[[ "$1 $2 $3 $4" == "--profile vayada --region eu-west-1" ]] || { echo "unexpected aws options: $*" >&2; exit 9; }
+shift 4
+echo "$1 $2" >> "${root}/aws.log"
+args=("$@"); for ((i = 0; i < \${#args[@]}; i++)); do
+  [[ "\${args[i]}" == --cli-input-json ]] && printf '%s\\n' "\${args[i+1]}" >> "${root}/definitions.jsonl"
+done
+case "$1 $2" in
+  "sts get-caller-identity") cat "${root}/account" ;;
+  "ecs describe-services")
+    [[ "$*" == *networkConfiguration* ]] && cat "${root}/network" ||
+      echo '{"desiredCount":1,"runningCount":1,"deployments":[{"rolloutState":"COMPLETED"}]}' ;;
+  "ecs list-tasks")
+    if [[ "$*" == *--family* ]]; then [[ -f "${root}/running" && "$*" == *"$(cat "${root}/running")"* ]] && echo 1 || echo 0
+    else echo '{"taskArns":["arn:aws:ecs:eu-west-1:269416271598:task/vayada-backend-cluster/feed"]}'; fi ;;
+  "ecs register-task-definition") echo arn:aws:ecs:eu-west-1:269416271598:task-definition/vayada-channex-message-backfill-oneoff:1 ;;
+  "ecs run-task") echo '{"tasks":[{"taskArn":"arn:aws:ecs:eu-west-1:269416271598:task/vayada-target-database-runtime-preflight/0123456789abcdef0123456789abcdef"}],"failures":[]}' ;;
+  "ecs describe-tasks")
+    if [[ "$*" == *imageDigest* ]]; then cat "${root}/digest"
+    elif [[ "$*" == *lastStatus* ]]; then echo STOPPED
+    else echo "{\\"containers\\":[{\\"exitCode\\":$(cat "${root}/exit")}]}"; fi ;;
+  "logs get-log-events") [[ "$*" == *next-token* ]] && echo '{"events":[],"nextForwardToken":"f/1"}' || cat "${root}/events" ;;
+esac
+`);
+    chmodSync(join(root, 'bin/aws'), 0o755);
+    const script = join(root, 'scripts/legacy-migration-oneoff.sh');
+    // /bin/bash: macOS operators run bash 3.2.
+    const run = (args) => {
+      rmSync(join(root, 'aws.log'), { force: true });
+      rmSync(join(root, 'definitions.jsonl'), { force: true });
+      return spawnSync('/bin/bash', [script, ...args], { encoding: 'utf8', env: { PATH: `${join(root, 'bin')}:${process.env.PATH}`, EVIDENCE_DIR: evidence } });
+    };
+    const awsCalls = () => (existsSync(join(root, 'aws.log')) ? readFileSync(join(root, 'aws.log'), 'utf8') : '');
+    const definitions = () => readFileSync(join(root, 'definitions.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    const recordFile = join(evidence, 'channex-message-backfill-plan.json');
+    const resultFile = join(evidence, 'channex-message-backfill-result.json');
+    const planSha = () => JSON.parse(readFileSync(recordFile, 'utf8')).planSha256;
+    const go = (sha) => `CHANNEX_MESSAGE_BACKFILL:${sha}`;
+    const plan = () => {
+      cliLines(['{"status":"START","command":"pms:channex:message-backfill","flags":["--approval-ref"]}', planLine()]);
+      const result = run(['channex-message-backfill-plan', REF, FROM, IDS]);
+      assert.equal(result.status, 0, result.stderr);
+      return result;
+    };
+    const ARGS = ['--approval-ref', REF, '--departing-from', FROM, '--property-id', AETHER, '--property-id', TIGA];
+
+    // Every input check runs before any AWS call.
+    for (const [args, message] of [
+      [['channex-message-backfill-plan', 'x', FROM, IDS], /approval reference must be/],
+      [['channex-message-backfill-plan', 'VAY 2605', FROM, IDS], /approval reference must be/],
+      [['channex-message-backfill-plan', REF, '2026-13-01', IDS], /departure date must be/],
+      [['channex-message-backfill-plan', REF, '07.12.2026', IDS], /departure date must be/],
+      [['channex-message-backfill-plan', REF, FROM, 'Tiga'], /property ids must be/],
+      [['channex-message-backfill-plan', REF, FROM, `${TIGA},`], /property ids must be/],
+      [['channex-message-backfill-plan', REF, FROM, TIGA.toUpperCase()], /property ids must be/],
+      [['channex-message-backfill-plan', REF, FROM, `${TIGA},${TIGA}`], /property ids must be/],
+      [['channex-message-backfill-plan', REF, FROM, Array(11).fill(TIGA).map((id, i) => id.slice(0, -2) + String(i).padStart(2, '0')).join(',')], /property ids must be/],
+      [['channex-message-backfill-plan', REF, FROM], /Usage/],
+      [['channex-message-backfill-plan', REF, FROM, IDS, 'extra'], /Usage/],
+      [['channex-message-backfill', REF, FROM, IDS], /Usage/],
+      [['channex-message-backfill', REF, FROM, IDS, CLI_SHA], /Confirmation must be CHANNEX_MESSAGE_BACKFILL:<plan sha256>/],
+      [['channex-message-backfill', REF, FROM, IDS, go(CLI_SHA)], /run channex-message-backfill-plan first/],
+    ]) {
+      const result = run(args);
+      assert.equal(result.status, 2, `${JSON.stringify(args)} ${result.stderr}`);
+      assert.match(result.stderr, message);
+      assert.equal(awsCalls(), '');
+    }
+    // The generic migration path never reaches the backfill CLI.
+    assert.match(run(['pms:channex:message-backfill', join(root, 'none.json'), '0'.repeat(64), 'x']).stderr, /allow-list/);
+
+    // No plan for an unreviewed image, while another one-off runs, or from a failed or apply-shaped dry run.
+    state('digest', `sha256:${'0'.repeat(64)}`);
+    assert.match(run(['channex-message-backfill-plan', REF, FROM, IDS]).stderr, /not a reviewed pair/);
+    assert.doesNotMatch(awsCalls(), /register/);
+    state('digest', DIGEST);
+    for (const family of ['vayada-channex-handover-oneoff', 'vayada-workos-user-resync-oneoff', 'vayada-channex-message-backfill-oneoff']) {
+      state('running', family);
+      assert.match(run(['channex-message-backfill-plan', REF, FROM, IDS]).stderr, /still running/);
+      assert.doesNotMatch(awsCalls(), /register/);
+    }
+    rmSync(join(root, 'running'));
+    for (const [lines, exit] of [
+      [['{"status":"START"}', '{"status":"REFUSED","code":"connection_not_ready"}'], '64'],
+      [['{"status":"START"}', planLine()], '1'],
+      [['{"status":"START"}', planLine({ applied: true })], '0'],
+      [['{"status":"START"}', planLine(), planLine()], '0'],
+    ]) {
+      cliLines(lines);
+      state('exit', exit);
+      assert.match(run(['channex-message-backfill-plan', REF, FROM, IDS]).stderr, /no plan recorded/);
+      assert.equal(existsSync(recordFile), false);
+    }
+    state('exit', '0');
+
+    // The plan: the CLI's own dry run on the running reviewed image, runtime login and Channex key only.
+    const planned = plan();
+    const firstGo = planSha();
+    assert.notEqual(firstGo, CLI_SHA);
+    assert.match(planned.stdout, new RegExp(`Run after the go: channex-message-backfill ${REF} ${FROM} ${IDS} CHANNEX_MESSAGE_BACKFILL:${firstGo}`));
+    const [planDefinition] = definitions();
+    assert.equal(planDefinition.family, 'vayada-channex-message-backfill-oneoff');
+    assert.equal(planDefinition.taskRoleArn, undefined);
+    const [planContainer] = planDefinition.containerDefinitions;
+    assert.equal(planContainer.image, `269416271598.dkr.ecr.eu-west-1.amazonaws.com/vayada-next-api@${DIGEST}`);
+    assert.deepEqual([...planContainer.entryPoint, ...planContainer.command], ['node', '--input-type=module', '--eval', dispatcher, 'pms']);
+    assert.deepEqual(planContainer.secrets.map((x) => `${x.name}=${x.valueFrom.split(':parameter')[1]}`),
+      ['TARGET_DATABASE_URL=/vayada/prod/target-database-runtime-url', 'CHANNEX_API_KEY=/vayada/prod/channex-api-key']);
+    const planEnv = Object.fromEntries(planContainer.environment.map((e) => [e.name, e.value]));
+    assert.equal(planEnv.LEGACY_MIGRATION_COMMAND, 'pms:channex:message-backfill');
+    assert.equal(planEnv.CHANNEX_API_BASE_URL, 'https://app.channex.io');
+    assert.deepEqual(JSON.parse(planEnv.LEGACY_MIGRATION_ARGS), ARGS);
+    assert.equal(planEnv.LEGACY_MIGRATION_FILES, undefined);
+    assert.equal(planContainer.logConfiguration.options['awslogs-stream-prefix'], 'channex-message-backfill');
+    const record = JSON.parse(readFileSync(recordFile, 'utf8'));
+    assert.deepEqual([record.approvalRef, record.departingFrom, record.cliPlanSha256, record.cliPlan],
+      [REF, FROM, CLI_SHA, { totals: { threadsToCreate: 96, messagesToInsert: 263 } }]);
+    assert.equal(statSync(recordFile).mode & 0o777, 0o600);
+
+    // The go must name that plan and its arguments; anything the plan bound needs a new go.
+    assert.match(run(['channex-message-backfill', REF, FROM, IDS, go(CLI_SHA)]).stderr, /names another plan/);
+    assert.match(run(['channex-message-backfill', 'VAY-2606', FROM, IDS, go(firstGo)]).stderr, /names another plan/);
+    assert.match(run(['channex-message-backfill', REF, '2026-12-08', IDS, go(firstGo)]).stderr, /names another plan/);
+    assert.match(run(['channex-message-backfill', REF, FROM, TIGA, go(firstGo)]).stderr, /names another plan/);
+    assert.equal(awsCalls(), '');
+    const drift = (change, undo) => {
+      change();
+      const result = run(['channex-message-backfill', REF, FROM, IDS, go(firstGo)]);
+      undo();
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, /plan changed since the go/);
+      assert.doesNotMatch(awsCalls(), /register/);
+    };
+    drift(() => state('digest', OTHER_DIGEST), () => state('digest', DIGEST));
+    drift(() => state('network', '{"awsvpcConfiguration":{"subnets":["subnet-2"]}}'), () => state('network', '{"awsvpcConfiguration":{"subnets":["subnet-1"]}}'));
+    const runnerText = readFileSync(script, 'utf8');
+    drift(() => writeFileSync(script, `${runnerText}\n# edited\n`), () => writeFileSync(script, runnerText));
+    // The same hotels in another order are the same plan.
+    plan();
+    assert.equal(planSha(), firstGo);
+    cliLines(['{"status":"START"}', planLine()]);
+    assert.equal(run(['channex-message-backfill-plan', REF, FROM, `${AETHER},${TIGA}`]).status, 0);
+    assert.equal(planSha(), firstGo);
+
+    // A refusal, a non-zero exit, an unapplied report, a missing marker or one for another plan writes no result.
+    for (const [lines, exit, status] of [
+      [['{"status":"START"}', '{"status":"REFUSED","code":"plan_changed"}'], '64', 64],
+      [['{"status":"START"}', progressLine, applyLine(), marker()], '1', 1],
+      [['{"status":"START"}', applyLine({ applied: false }), marker()], '0', 1],
+      [['{"status":"START"}', progressLine, applyLine()], '0', 1],
+      [['{"status":"START"}', applyLine(), marker('c'.repeat(64))], '0', 1],
+    ]) {
+      cliLines(lines);
+      state('exit', exit);
+      const result = run(['channex-message-backfill', REF, FROM, IDS, go(firstGo)]);
+      assert.equal(result.status, status, result.stderr);
+      assert.match(result.stderr, /did not complete; no result written/);
+      assert.equal(existsSync(resultFile), false);
+    }
+    state('exit', '0');
+    // After an apply ran, the plan it applied stays: a new plan needs a new folder.
+    const replan = run(['channex-message-backfill-plan', REF, FROM, IDS]);
+    assert.equal(replan.status, 2, replan.stderr);
+    assert.match(replan.stderr, /apply already ran from this evidence folder/);
+    assert.equal(awsCalls(), '');
+    assert.equal(planSha(), firstGo);
+
+    // The apply passes --apply <CLI plan sha> and keeps the result; the folder then refuses another apply.
+    cliLines(['{"status":"START"}', progressLine, progressLine, applyLine(), marker()]);
+    const applied = run(['channex-message-backfill', REF, FROM, IDS, go(firstGo)]);
+    assert.equal(applied.status, 0, applied.stderr);
+    const applyContainer = definitions()[0].containerDefinitions[0];
+    const applyEnv = Object.fromEntries(applyContainer.environment.map((e) => [e.name, e.value]));
+    assert.deepEqual(JSON.parse(applyEnv.LEGACY_MIGRATION_ARGS), [...ARGS, '--apply', CLI_SHA]);
+    assert.deepEqual(applyContainer.secrets.map((x) => x.name), ['TARGET_DATABASE_URL', 'CHANNEX_API_KEY']);
+    assert.match(awsCalls(), /ecs register-task-definition\necs run-task\n[\s\S]*ecs deregister-task-definition\necs delete-task-definitions\n$/);
+    const result = JSON.parse(readFileSync(resultFile, 'utf8'));
+    assert.deepEqual([result.result, result.goPlanSha256, result.marker], [{ threadsCreated: 96, messagesInserted: 263 }, firstGo, marker()]);
+    const again = run(['channex-message-backfill', REF, FROM, IDS, go(firstGo)]);
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /already exists; use a new evidence folder/);
+    assert.equal(awsCalls(), '');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
