@@ -14,6 +14,8 @@ usage() {
   echo "       (actions: activate, attach, revoke, open-sales, close-sales)" >&2
   echo "       legacy-migration-oneoff.sh workos-user-resync-plan <approval-ref>" >&2
   echo "       legacy-migration-oneoff.sh workos-user-resync <approval-ref> WORKOS_USER_RESYNC:<plan sha256>" >&2
+  echo "       legacy-migration-oneoff.sh channex-message-backfill-plan <approval-ref> <departing-from YYYY-MM-DD> <property-id[,property-id...]>" >&2
+  echo "       legacy-migration-oneoff.sh channex-message-backfill <approval-ref> <departing-from> <property-ids> CHANNEX_MESSAGE_BACKFILL:<plan sha256>" >&2
   exit 2
 }
 [[ "$#" -ge 2 ]] || usage
@@ -253,7 +255,7 @@ fi
 # the CLI's plan SHA and everything this script binds (request, arguments, image, network, code),
 # so any change needs a new plan and a new go. The run passes --apply <CLI plan SHA>, and the CLI
 # re-plans under row locks and refuses on any change. See docs/legacy-migration-oneoff.md.
-handover_families="vayada-channex-handover-oneoff vayada-workos-user-resync-oneoff vayada-legacy-migration-oneoff-target vayada-legacy-migration-oneoff-source"
+handover_families="vayada-channex-handover-oneoff vayada-workos-user-resync-oneoff vayada-channex-message-backfill-oneoff vayada-legacy-migration-oneoff-target vayada-legacy-migration-oneoff-source"
 # Prints the digest of the single running next-api task, which must be a reviewed image.
 next_api_image() {
   local tasks digest
@@ -540,6 +542,132 @@ if [[ "$command" == workos-user-resync-plan || "$command" == workos-user-resync 
   exit 0
 fi
 
+# VAY-2605 Channex message backfill (decision 264): imports the older Booking.com and Airbnb
+# conversations of current and upcoming stays into the PMS Inbox, as read, through the webhook
+# import's own code. Same two steps as the WorkOS resync: the plan is the CLI's own dry run (Channex
+# reads and read-only database reads) on the running reviewed next-api image, the go names the plan
+# SHA-256 (CLI plan and this script's binding), and the apply passes --apply <CLI plan SHA>; the CLI
+# re-plans and refuses on any change. Channex is only read and nothing is sent to a guest.
+# The definition holds the next-api runtime login and the Channex API key only: no migration secret
+# and no task role, so no media (the CLI leaves attachment-only messages out and counts them).
+backfill_definition() {
+  jq -cnS --arg args "$1" --arg image "${account}.dkr.ecr.${region}.amazonaws.com/vayada-next-api@$2" \
+    --rawfile ca "$root/rehearsal/rds-ca-rsa2048-g1.pem" --rawfile tls "$root/scripts/legacy-migration-tls.cjs" \
+    --rawfile code "$root/scripts/legacy-migration-oneoff.mjs" --arg account "$account" --arg region "$region" '
+    def ssm($name): "arn:aws:ssm:\($region):\($account):parameter/vayada/prod/\($name)";
+    {family: "vayada-channex-message-backfill-oneoff", networkMode: "awsvpc", requiresCompatibilities: ["FARGATE"],
+     cpu: "512", memory: "1024", executionRoleArn: "arn:aws:iam::\($account):role/ecsTaskExecutionRole",
+     containerDefinitions: [{name: "vayada-channex-message-backfill-oneoff", image: $image, essential: true,
+       entryPoint: ["node", "--input-type=module", "--eval"], command: [$code, "pms"],
+       environment: [{name: "AWS_REGION", value: $region}, {name: "LEGACY_MIGRATION_COMMAND", value: "pms:channex:message-backfill"},
+         {name: "LEGACY_MIGRATION_ARGS", value: $args}, {name: "VAYADA_DB_RDS_CA_BUNDLE", value: $ca},
+         {name: "LEGACY_MIGRATION_TLS_PRELOAD", value: $tls}, {name: "CHANNEX_API_BASE_URL", value: "https://app.channex.io"}],
+       secrets: [{name: "TARGET_DATABASE_URL", valueFrom: ssm("target-database-runtime-url")},
+         {name: "CHANNEX_API_KEY", valueFrom: ssm("channex-api-key")}],
+       logConfiguration: {logDriver: "awslogs", options: {"awslogs-group": "/ecs/vayada-next-api",
+         "awslogs-region": $region, "awslogs-stream-prefix": "channex-message-backfill"}}}]}'
+}
+if [[ "$command" == channex-message-backfill-plan || "$command" == channex-message-backfill ]]; then
+  [[ ( "$command" == channex-message-backfill-plan && "$#" -eq 4 ) || ( "$command" == channex-message-backfill && "$#" -eq 5 ) ]] || usage
+  # Every input check runs before the first AWS call.
+  approval_ref="$2" departing_from="$3" property_ids="$4"
+  [[ "$approval_ref" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$ ]] || {
+    echo "The approval reference must be 2 to 64 letters, digits or . _ : - (for example VAY-2605)." >&2; exit 2;
+  }
+  [[ "$departing_from" =~ ^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || {
+    echo "The departure date must be YYYY-MM-DD." >&2; exit 2;
+  }
+  uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+  [[ "$property_ids" =~ ^${uuid}(,${uuid}){0,9}$ &&
+     "$(tr ',' '\n' <<<"$property_ids" | sort -u | wc -l | tr -d ' ')" == "$(tr ',' '\n' <<<"$property_ids" | wc -l | tr -d ' ')" ]] || {
+    echo "The property ids must be 1 to 10 different lowercase UUIDs, comma-separated." >&2; exit 2;
+  }
+  args="$(jq -cn --arg ref "$approval_ref" --arg from "$departing_from" --arg ids "$property_ids" \
+    '["--approval-ref", $ref, "--departing-from", $from] + ([$ids | split(",") | sort[] | ["--property-id", .]] | add)')"
+  plan_record="${evidence}/channex-message-backfill-plan.json"
+  result_file="${evidence}/channex-message-backfill-result.json"
+  # A folder that holds a completed backfill keeps its plan and result: use a new folder.
+  [[ ! -e "$result_file" ]] || { echo "${result_file##*/} already exists; use a new evidence folder." >&2; exit 2; }
+  # An apply that stopped halfway keeps the plan it applied: a new plan goes in a new folder.
+  if [[ "$command" == channex-message-backfill-plan ]]; then
+    for applied in "${evidence}"/channex-message-backfill-apply-*.log; do
+      [[ ! -e "$applied" ]] || { echo "An apply already ran from this evidence folder; plan again in a new folder." >&2; exit 2; }
+    done
+  fi
+  go_sha256="" cli_sha256=""
+  if [[ "$command" == channex-message-backfill ]]; then
+    [[ "$5" =~ ^CHANNEX_MESSAGE_BACKFILL:([0-9a-f]{64})$ ]] || {
+      echo "Confirmation must be CHANNEX_MESSAGE_BACKFILL:<plan sha256>." >&2; exit 2;
+    }
+    go_sha256="${BASH_REMATCH[1]}"
+    [[ -f "$plan_record" ]] || { echo "No plan in the evidence folder; run channex-message-backfill-plan first." >&2; exit 2; }
+    jq -e --arg sha "$go_sha256" --argjson args "$args" '.planSha256 == $sha and .binding.args == $args' "$plan_record" >/dev/null || {
+      echo "The go names another plan, or the arguments changed since the plan. Re-plan." >&2; exit 2;
+    }
+    cli_sha256="$(jq -r .cliPlanSha256 "$plan_record")"
+  fi
+  [[ "$(shasum -a 256 "$root/rehearsal/rds-ca-rsa2048-g1.pem" | cut -d' ' -f1)" == "$ca_sha256" ]] || { echo "The pinned RDS CA bundle changed." >&2; exit 2; }
+  require_profile
+  image="$(next_api_image)"
+  network="$(aws_ ecs describe-services --cluster vayada-backend-cluster --services vayada-next-api-service \
+    --query 'services[0].networkConfiguration' --output json)"
+  for family in $handover_families; do
+    [[ "$(aws_ ecs list-tasks --cluster "$cluster" --family "$family" --query 'length(taskArns)' --output text)" == 0 ]] || {
+      echo "A one-off task is still running. Inspect it before starting another." >&2; exit 1;
+    }
+  done
+  # The binding covers what this script controls: arguments, image, network, cluster and code.
+  binding="$(jq -cnS --argjson args "$args" --arg image "$image" --argjson network "$network" \
+    --arg cluster "$cluster" --arg launcher "$(shasum -a 256 "$root/scripts/legacy-migration-oneoff.mjs" | cut -d' ' -f1)" \
+    --arg tls "$(shasum -a 256 "$root/scripts/legacy-migration-tls.cjs" | cut -d' ' -f1)" \
+    --arg runner "$(shasum -a 256 "$root/scripts/legacy-migration-oneoff.sh" | cut -d' ' -f1)" \
+    '{args: $args, imageDigest: $image, network: $network, cluster: $cluster,
+      launcherSha256: $launcher, tlsSha256: $tls, runnerSha256: $runner}')"
+  binding_sha256="$(printf '%s' "$binding" | shasum -a 256 | cut -d' ' -f1)"
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  if [[ "$command" == channex-message-backfill-plan ]]; then
+    log="${evidence}/channex-message-backfill-plan-${stamp}.log"
+    run_oneoff "$(backfill_definition "$args" "$image")" "$network" "$log"
+    output="$(handover_output "$log")"
+    [[ "$task_exit_code" == 0 && -n "$output" ]] &&
+      jq -e '.applied == false and (.planSha256 | type == "string" and test("^[0-9a-f]{64}$"))' <<<"$output" >/dev/null || {
+      echo "The dry run printed no single read-only plan; no plan recorded. Raw log: ${log}" >&2; exit 1;
+    }
+    cli_sha256="$(jq -r .planSha256 <<<"$output")"
+    jq -nS --argjson binding "$binding" --arg binding_sha256 "$binding_sha256" --argjson output "$output" \
+      --arg ref "$approval_ref" --arg from "$departing_from" \
+      --arg plan_sha256 "$(printf '%s' "${cli_sha256}:${binding_sha256}" | shasum -a 256 | cut -d' ' -f1)" '
+      {approvalRef: $ref, departingFrom: $from, planSha256: $plan_sha256, bindingSha256: $binding_sha256, binding: $binding,
+       cliPlanSha256: $output.planSha256, cliPlan: $output.plan}' > "$plan_record"
+    { echo "Channex message backfill plan (${approval_ref}), departing from ${departing_from}"
+      jq -r '"Image: \(.binding.imageDigest)", "Arguments: \(.binding.args | tostring)", "Binding sha256: \(.bindingSha256)",
+        "CLI plan:", (.cliPlan | tostring), "CLI plan sha256: \(.cliPlanSha256)",
+        "Plan sha256 (CLI plan and binding): \(.planSha256)"' "$plan_record"
+      echo "Run after the go: channex-message-backfill ${approval_ref} ${departing_from} ${property_ids} CHANNEX_MESSAGE_BACKFILL:$(jq -r .planSha256 "$plan_record")"
+    } | tee "${evidence}/channex-message-backfill-plan.txt"
+    exit 0
+  fi
+  [[ "$(printf '%s' "${cli_sha256}:${binding_sha256}" | shasum -a 256 | cut -d' ' -f1)" == "$go_sha256" ]] || {
+    echo "The plan changed since the go (image, code, network or arguments). Re-plan and get a new go." >&2; exit 2;
+  }
+  log="${evidence}/channex-message-backfill-apply-${stamp}.log"
+  run_oneoff "$(backfill_definition "$(jq -c --arg sha "$cli_sha256" '. + ["--apply", $sha]' <<<"$args")" "$image")" "$network" "$log"
+  output="$(handover_output "$log")"
+  marker="$(grep '^CHANNEX_MESSAGE_BACKFILL_COMPLETE ' "$log" || true)"
+  # The result is written only when the CLI applied exactly this plan and printed its completion marker.
+  [[ "$task_exit_code" == 0 && -n "$output" ]] &&
+    jq -e --arg sha "$cli_sha256" '.applied == true and .planSha256 == $sha' <<<"$output" >/dev/null &&
+    [[ "$marker" =~ ^CHANNEX_MESSAGE_BACKFILL_COMPLETE\ planSha256=${cli_sha256}\ threadsCreated=[0-9]+\ threadsExtended=[0-9]+\ messagesInserted=[0-9]+\ duplicates=[0-9]+$ ]] || {
+    echo "The backfill did not complete; no result written. Raw log: ${log}" >&2
+    [[ "$task_exit_code" == 0 ]] && exit 1
+    exit "$task_exit_code"
+  }
+  jq -S --arg go "$go_sha256" --arg binding_sha256 "$binding_sha256" --arg marker "$marker" \
+    '. + {goPlanSha256: $go, bindingSha256: $binding_sha256, marker: $marker}' <<<"$output" > "$result_file"
+  echo "Saved ${result_file}"
+  exit 0
+fi
+
 [[ "$#" -eq 4 ]] || usage
 input="$2" input_sha256="$3" confirmation="$4"
 case "$command" in
@@ -593,7 +721,7 @@ jq -e '(.files // {}) | type == "object" and all(keys[]; test("^[a-z][a-z0-9-]{0
 files="$(jq -c '.files // {}' "$input" | gzip -n -9 | base64 | tr -d '\n')"
 
 require_profile
-for family in vayada-legacy-migration-oneoff-target vayada-legacy-migration-oneoff-source vayada-channex-handover-oneoff vayada-workos-user-resync-oneoff; do
+for family in vayada-legacy-migration-oneoff-target vayada-legacy-migration-oneoff-source vayada-channex-handover-oneoff vayada-workos-user-resync-oneoff vayada-channex-message-backfill-oneoff; do
   [[ "$(aws_ ecs list-tasks --cluster "$cluster" --family "$family" --query 'length(taskArns)' --output text)" == 0 ]] || {
     echo "A one-off migration task is still running. Inspect it before starting another." >&2; exit 1;
   }

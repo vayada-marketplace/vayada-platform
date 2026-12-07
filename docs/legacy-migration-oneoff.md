@@ -175,6 +175,95 @@ EVIDENCE_DIR=<0700 evidence folder> bash scripts/legacy-migration-oneoff.sh work
   `identity:workos:user-resync`. A resync refuses to start while any one-off
   migration, handover or resync task is running, and they refuse while it runs.
 
+## Channex message backfill (VAY-2605)
+
+The PMS Inbox receives Booking.com and Airbnb messages from Channex webhooks
+since 4 Dec 2026. Decision 264: the older conversations of current and
+upcoming stays (Tiga and Aether) are imported once, marked as read. The
+backfill runs the application CLI `apps/api/src/cli/channexMessageBackfill.ts`
+in two steps. Property ids are comma-separated; their order does not matter.
+
+```bash
+EVIDENCE_DIR=<0700 evidence folder> bash scripts/legacy-migration-oneoff.sh channex-message-backfill-plan VAY-2605 <departing-from YYYY-MM-DD> <property-id,property-id>
+EVIDENCE_DIR=<0700 evidence folder> bash scripts/legacy-migration-oneoff.sh channex-message-backfill VAY-2605 <departing-from> <property-ids> CHANNEX_MESSAGE_BACKFILL:<plan sha256>
+```
+
+- **What the CLI touches:**
+  - For each hotel, it needs exactly one connected Channex connection with the
+    Messages app installed. Otherwise it refuses `connection_not_ready`.
+  - It reads the hotel's Channex bookings departing on or after the date, then
+    keeps those that are not cancelled. It reads the Channex threads of those
+    bookings and their messages. Channex is only read (GET).
+  - It stores each message through the webhook import's own code, in history
+    mode:
+    - a new conversation starts `done` (reason `channex_history_import`) with
+      no unread messages;
+    - an existing conversation keeps its attention state, follow-up and
+      unread count, and its newest message stays the newest.
+  - Each stored message gets the usual `pms.inbox.message.ingested` audit row,
+    with `historyImport: true`.
+- **What it never does:**
+  - It sends nothing to a guest and writes nothing to Channex.
+  - It copies no attachment files, because the task has no task role and so
+    no media access. A message that is only an attachment is left out; a
+    message with text keeps its text. Both are counted in the plan.
+  - A message from a sender the import does not support (the Channex
+    "agent") is left out and counted.
+  - Messages already in the Inbox (same Channex message id) are not written
+    again.
+- **Task:**
+  - It runs on the digest of the single running `vayada-next-api` task, which
+    must be listed in `scripts/next-api-split-compatible-images.txt`. The CLI
+    must already be in that image, so the app PR has to be released first.
+  - The definition holds only the next-api runtime login
+    (`/vayada/prod/target-database-runtime-url` as `TARGET_DATABASE_URL`) and
+    the Channex API key (`/vayada/prod/channex-api-key`), with
+    `CHANNEX_API_BASE_URL=https://app.channex.io`. It also has the pinned RDS
+    CA and TLS preload, no task role, and the family
+    `vayada-channex-message-backfill-oneoff`.
+  - The launcher pins `TARGET_DATABASE_URL` to `vayada_next_api_runtime`
+    @ `vayada_target_prod` and refuses any other database URL in that task.
+    The CLI also refuses unless `current_user` is the runtime login.
+- **Plan:** the CLI's dry run. Database reads run in READ ONLY transactions.
+  - The script saves `channex-message-backfill-plan.json` (0600). It holds the
+    CLI's plan, the CLI's `planSha256` and the script's binding: arguments,
+    image, network, cluster, and the SHA-256s of this script, its launcher and
+    the TLS preload.
+  - The printed plan has counts only, per hotel and in total: conversations
+    selected, already in the Inbox, to create, linked to a PMS booking;
+    messages to insert (inbound and outbound), already in the Inbox,
+    attachment-only skipped, attachments not copied, unsupported skipped. It
+    never prints names or message text.
+  - The CLI plan SHA covers which messages go into which conversation.
+  - The plan SHA-256 is SHA-256 of `<CLI plan sha>:<binding sha>`.
+- **Go:** the coordinator names that plan SHA-256 in
+  `CHANNEX_MESSAGE_BACKFILL:<plan sha>`.
+- **Apply:**
+  - Before any AWS call, the script refuses a go for another plan, or with
+    another approval reference, date or hotel list.
+  - It recomputes the binding and refuses unless it gives the go's plan SHA.
+  - It passes `--apply <CLI plan sha>`. The CLI re-plans and refuses
+    `plan_changed` unless the same messages would go into the same
+    conversations. A guest who writes between plan and apply changes the plan:
+    re-plan in a new folder and get a new go.
+  - Each message is written in its own transaction. The CLI prints one
+    `progress` line per conversation (the last 8 characters of its Channex
+    id), so a run that stops halfway shows how far it got. Once an apply has
+    run from a folder, `channex-message-backfill-plan` refuses in that folder,
+    so the applied plan stays on record. Messages already written are skipped
+    by the next run.
+- **Result:** `channex-message-backfill-result.json` is written only when:
+  - the CLI exits 0;
+  - it prints exactly one JSON line with `applied: true` for the CLI plan SHA;
+  - it prints `CHANNEX_MESSAGE_BACKFILL_COMPLETE planSha256=<that sha> threadsCreated=… threadsExtended=… messagesInserted=… duplicates=…`.
+
+  The folder then refuses another apply: use a new folder. A second dry run
+  afterwards shows 0 messages to insert.
+- **Not a migration command:** the generic `<command> <run-file>` path refuses
+  `pms:channex:message-backfill`. A backfill refuses to start while any one-off
+  migration, handover, resync or backfill task is running, and they refuse
+  while it runs.
+
 ## What one call does
 
 1. **Before any AWS call, it checks the inputs:**
