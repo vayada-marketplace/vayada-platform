@@ -5,6 +5,9 @@
 #   1. Deploy role: attaches vayada-platform-backend-alb-waf (wafv2 on the web ACL vayada-backend-alb
 #      and the load balancer vayada-backend-alb, nothing else). elasticloadbalancing:SetWebAcl, which
 #      associating a web ACL also needs, is already in vayada-platform-deploy-policy.
+#      wafv2:GetWebACLForResource (Terraform's read of the association) is checked against
+#      regional/webacl/*/*, not the web ACL's own ARN, so it has its own statement (policy v2; #796's
+#      apply failed reading the association without it).
 #   2. Plan role: adds the three WAF reads that PR plans need once the web ACL exists to its
 #      vayada-platform-plan policy. Terraform writes the same list (infra/platform_plan_policy.json.tftpl),
 #      so the apply then sees no change there; the deploy role has no iam:PutRolePolicy on the plan role.
@@ -43,6 +46,16 @@ policy_document="$(jq -Sc . <<'EOF'
       "Resource": [
         "arn:aws:wafv2:eu-west-1:269416271598:regional/webacl/vayada-backend-alb/*",
         "arn:aws:elasticloadbalancing:eu-west-1:269416271598:loadbalancer/app/vayada-backend-alb/*"
+      ]
+    },
+    {
+      "Sid": "BackendAlbWebAclLookup",
+      "Effect": "Allow",
+      "Action": [
+        "wafv2:GetWebACLForResource"
+      ],
+      "Resource": [
+        "arn:aws:wafv2:eu-west-1:269416271598:regional/webacl/*/*"
       ]
     }
   ]
