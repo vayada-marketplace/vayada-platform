@@ -41,6 +41,16 @@ variable "mcp_rate_limit" {
 }
 
 locals {
+  # AWS WAF rejects strings outside these patterns only at apply time (CreateWebACL 400), so the web
+  # ACL's precondition checks them in every plan. The apply of #794 failed on a ";" in the description.
+  waf_name        = "vayada-backend-alb"
+  waf_description = "VAY-2629 rate limits for mcp.vayada.com, everything else passes"
+  waf_patterns = {
+    name        = "^[\\w\\-]{1,128}$"
+    description = "^[\\w+=:#@/\\-,\\.][\\w+=:#@/\\-,\\.\\s]+[\\w+=:#@/\\-,\\.]$"
+    metric_name = "^[\\w#:\\.\\-/]{1,255}$"
+  }
+
   # Both rules only look at requests to mcp.vayada.com. Starts-with, lowercased, so a port or a
   # different case in the Host header can't slip past.
   mcp_host_match = {
@@ -63,9 +73,22 @@ locals {
 }
 
 resource "aws_wafv2_web_acl" "backend_alb" {
-  name        = "vayada-backend-alb"
-  description = "VAY-2629: rate limits for mcp.vayada.com; everything else passes"
+  name        = local.waf_name
+  description = local.waf_description
   scope       = "REGIONAL"
+
+  lifecycle {
+    precondition {
+      condition = (
+        can(regex(local.waf_patterns.name, local.waf_name)) &&
+        length(local.waf_description) <= 256 && can(regex(local.waf_patterns.description, local.waf_description)) &&
+        alltrue([for name in keys(local.mcp_rate_rules) : can(regex(local.waf_patterns.name, name)) && can(regex(local.waf_patterns.metric_name, name))]) &&
+        can(regex(local.waf_patterns.metric_name, local.waf_name)) &&
+        can(regex(local.waf_patterns.name, "rate_limited"))
+      )
+      error_message = "A WAF name, description, rule name, metric name or response body key doesn't match AWS WAF's pattern; CreateWebACL would fail with 400 at apply."
+    }
+  }
 
   default_action {
     allow {}
@@ -191,7 +214,7 @@ resource "aws_wafv2_web_acl" "backend_alb" {
 
   visibility_config {
     cloudwatch_metrics_enabled = true
-    metric_name                = "vayada-backend-alb"
+    metric_name                = local.waf_name
     sampled_requests_enabled   = false
   }
 }
