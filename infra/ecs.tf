@@ -207,6 +207,13 @@ locals {
     }
   } : {}
 
+  # VAY-2515: Next.js's standalone server keeps an idle keep-alive connection for Node's 5 s
+  # default, but the load balancer reuses idle connections for up to 60 s (its idle timeout). A
+  # request sent just as the server closes one gets the load balancer's 502. 65 s outlasts it.
+  next_web_server_environment = [
+    { name = "KEEP_ALIVE_TIMEOUT", value = "65000" },
+  ]
+
   next_services = {
     next-target-backend = {
       name           = "vayada-next-api"
@@ -433,7 +440,7 @@ locals {
       memory         = 512
       health_check   = "/"
       log_group      = "/ecs/vayada-next-pms-frontend"
-      environment = [
+      environment = concat([
         { name = "NEXT_PUBLIC_AUTH_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_PMS_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_PMS_OPERATIONS_API_URL", value = "https://next-api.vayada.com" },
@@ -442,7 +449,7 @@ locals {
         { name = "NEXT_PUBLIC_AUTHKIT_LOGIN_ENABLED", value = "true" },
         { name = "NEXT_PUBLIC_AUTHKIT_LEGACY_FALLBACK_ENABLED", value = "false" },
         { name = "NEXT_PUBLIC_AUTHKIT_COMPATIBILITY_TOKEN_ENABLED", value = "false" },
-      ]
+      ], local.next_web_server_environment)
       secrets = []
     }
     next-booking-frontend = {
@@ -452,12 +459,12 @@ locals {
       memory         = 512
       health_check   = "/en"
       log_group      = "/ecs/vayada-next-booking-frontend"
-      environment = [
+      environment = concat([
         { name = "NEXT_PUBLIC_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_BOOKING_WEB_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_PMS_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", value = var.stripe_publishable_key },
-      ]
+      ], local.next_web_server_environment)
       secrets = []
     }
     next-booking-admin = {
@@ -467,7 +474,7 @@ locals {
       memory         = 512
       health_check   = "/"
       log_group      = "/ecs/vayada-next-booking-admin"
-      environment = [
+      environment = concat([
         # VAY-2262: serves /setup/airbnb-connect and /setup/airbnb-return (moved from marketplace-web).
         { name = "AIRBNB_IMPORT_CALLBACK_ENABLED", value = "true" },
         { name = "NEXT_PUBLIC_API_URL", value = "https://next-api.vayada.com" },
@@ -483,7 +490,7 @@ locals {
         # VAY-2247 switch-on, step 2: /setup opens the new first run (read per request on the server).
         # Needs next-api's HOTEL_FIRST_RUN_ENABLED live first (step 1).
         { name = "ONBOARDING_V2_ENABLED", value = "true" },
-      ]
+      ], local.next_web_server_environment)
       secrets = []
     }
     next-marketplace-admin = {
@@ -493,7 +500,7 @@ locals {
       memory         = 512
       health_check   = "/"
       log_group      = "/ecs/vayada-next-marketplace-admin"
-      environment = [
+      environment = concat([
         { name = "NEXT_PUBLIC_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_AUTH_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_AUTHKIT_LOGIN_ENABLED", value = "true" },
@@ -503,7 +510,7 @@ locals {
         { name = "NEXT_PUBLIC_PMS_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_PMS_API_URL", value = "https://next-api.vayada.com" },
         { name = "NEXT_PUBLIC_BOOKING_URL_TEMPLATE", value = "https://{slug}.next-booking.vayada.com" },
-      ]
+      ], local.next_web_server_environment)
       secrets = []
     }
   }

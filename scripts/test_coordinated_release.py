@@ -911,6 +911,10 @@ class TerraformHoldTests(unittest.TestCase):
         # VAY-2247: the next stack's Booking Admin rolls forward Terraform's revision the same way.
         self.assert_drift_step_retains_active_hold('next-booking-admin', 'next-booking-admin')
 
+    def test_next_booking_frontend_drift_step_retains_active_hold_and_fails_closed(self):
+        # VAY-2515: the next stack's booking pages roll forward Terraform's revision the same way.
+        self.assert_drift_step_retains_active_hold('next-booking-frontend', 'next-booking-frontend')
+
     def assert_drift_step_retains_active_hold(self, step_service, service):
         workflow = (ROOT / '.github/workflows/tf-apply.yml').read_text()
         step = workflow.split(f'      - name: Check {step_service} task definition drift\n', 1)[1]
