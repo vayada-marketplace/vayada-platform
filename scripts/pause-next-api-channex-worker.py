@@ -27,6 +27,9 @@ VAY-2605: the PMS Inbox message lists (PMS_CHANNEX_MESSAGE_PROPERTY_IDS and its 
 PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS) are kept only next to a kept claimed booking shape, and only when
 they name distinct owned hotels (replies only message hotels). Otherwise both are dropped (no hotel
 listed, no OTA messages): the app refuses either list without the claimed scope.
+
+VAY-2654: ownership from claims (PMS_CHANNEX_OWNERSHIP=claims) is kept only next to a kept claimed booking
+shape, declared exactly once. Otherwise it is dropped and next-api owns exactly the owned list.
 """
 import json
 import os
@@ -53,8 +56,9 @@ OFFER_ARI_DELIVERY_ENV = {"PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED": "true"}
 BATCH_IDS = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
 MESSAGE_IDS = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS"
 MESSAGE_REPLY_IDS = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"
+OWNERSHIP_ENV = {"PMS_CHANNEX_OWNERSHIP": "claims"}
 MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV, BATCH_IDS,
-               MESSAGE_IDS, MESSAGE_REPLY_IDS}
+               MESSAGE_IDS, MESSAGE_REPLY_IDS, *OWNERSHIP_ENV}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Staging and test properties in the production database (app migration 0432).
 RESERVED_PROPERTY_IDS = {
@@ -151,6 +155,15 @@ def message_settings(container, booking):
     return lists
 
 
+def ownership_settings(container, booking):
+    """Ownership from claims when declared exactly next to a kept claimed booking shape, else {} (dropped,
+    so the owned list alone)."""
+    seen = environment_values(container)
+    if not booking or any(seen.get(key) != {value} for key, value in OWNERSHIP_ENV.items()):
+        return {}
+    return dict(OWNERSHIP_ENV)
+
+
 def pause_worker(task):
     if task.get("family") != "vayada-next-api":
         raise ValueError("Unexpected next API task family")
@@ -167,7 +180,7 @@ def pause_worker(task):
     settings = {**PAUSED_ENV, **(CONNECTION_ENV if connection_scope_declared(container) else {}),
                 **booking, **ari, **offer_ari_delivery_settings(container, ari),
                 **availability_batch_settings(container, booking, ari),
-                **message_settings(container, booking)}
+                **message_settings(container, booking), **ownership_settings(container, booking)}
     container["environment"] = [e for e in container.get("environment", []) if e["name"] not in MANAGED_ENV]
     container["environment"].extend({"name": key, "value": value} for key, value in settings.items())
     return task

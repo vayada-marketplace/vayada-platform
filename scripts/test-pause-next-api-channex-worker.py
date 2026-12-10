@@ -97,7 +97,10 @@ class PauseWorkerTest(unittest.TestCase):
         for key in pause.CLAIMED_ARI_ENV:
             self.assertIn(f'{{ name = "{key}", value = var.channex_claimed_scope == "booking_ari" ? "mutating" : "observe_only" }}',terraform)
         self.assertEqual(terraform.count('var.channex_claimed_scope == "booking_ari"'),2)
-        self.assertIn('], var.channex_claimed_scope == "off" ? [] : [\n        { name = "PMS_CHANNEX_SCOPE", value = "claimed" },\n        { name = "PMS_CHANNEX_OWNED_PROPERTY_IDS", value = join(",", var.channex_owned_property_ids) },\n        { name = "CHANNEX_ADMIN_MANUAL_BOOKING_SYNC_MODE", value = "target-owned" },\n        { name = "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", value = tostring(var.channex_offer_ari_delivery_enabled) },\n        # VAY-2565: only while a hotel is listed, so an empty list leaves the task definition as it is.\n        ], length(var.channex_availability_batch_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS", value = join(",", var.channex_availability_batch_property_ids) },\n        # VAY-2605: Booking.com and Airbnb messages in the PMS Inbox; each list only while it names a hotel.\n        ], length(var.channex_message_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", value = join(",", var.channex_message_property_ids) },\n        ], length(var.channex_message_reply_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", value = join(",", var.channex_message_reply_property_ids) },\n      ])',terraform)
+        self.assertIn('], var.channex_claimed_scope == "off" ? [] : [\n        { name = "PMS_CHANNEX_SCOPE", value = "claimed" },\n        { name = "PMS_CHANNEX_OWNED_PROPERTY_IDS", value = join(",", var.channex_owned_property_ids) },\n        { name = "CHANNEX_ADMIN_MANUAL_BOOKING_SYNC_MODE", value = "target-owned" },\n        { name = "PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED", value = tostring(var.channex_offer_ari_delivery_enabled) },\n        # VAY-2565: only while a hotel is listed, so an empty list leaves the task definition as it is.\n        ], length(var.channex_availability_batch_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS", value = join(",", var.channex_availability_batch_property_ids) },\n        # VAY-2605: Booking.com and Airbnb messages in the PMS Inbox; each list only while it names a hotel.\n        ], length(var.channex_message_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", value = join(",", var.channex_message_property_ids) },\n        ], length(var.channex_message_reply_property_ids) == 0 ? [] : [\n        { name = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", value = join(",", var.channex_message_reply_property_ids) },\n        # VAY-2654: ownership from claims; "list" leaves the task definition as it is.\n        ], var.channex_claimed_scope == "off" || var.channex_claimed_ownership == "list" ? [] : [\n        { name = "PMS_CHANNEX_OWNERSHIP", value = "claims" },\n      ])',terraform)
+        # VAY-2654: claims ownership only with the claimed scope.
+        self.assertIn('var.channex_claimed_ownership == "list" || var.channex_claimed_scope != "off"',terraform)
+        self.assertIn('contains(["list", "claims"], var.channex_claimed_ownership)',(ROOT/"infra/channex_claimed_scope.tf").read_text())
         # VAY-2565: a batch list names only owned hotels and only with booking_ari.
         self.assertIn('contains(["booking_ari"], var.channex_claimed_scope) &&\n        length(setsubtract(toset(var.channex_availability_batch_property_ids), toset(var.channex_owned_property_ids))) == 0',terraform)
         # D3: delivery is declared only inside the claimed settings and only with booking_ari.
@@ -265,6 +268,24 @@ class PauseWorkerTest(unittest.TestCase):
         for name in ("PMS_CHANNEX_MESSAGE_PROPERTY_IDS","PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"):
             task=fixture_with(messages(first));task["containerDefinitions"][0]["secrets"].append({"name":name,"valueFrom":"x"})
             with self.assertRaises(ValueError):pause.pause_worker(task)
+
+    def test_claims_ownership_is_kept_only_next_to_a_kept_claimed_booking_shape(self):
+        # VAY-2654: PMS_CHANNEX_OWNERSHIP=claims survives a deploy only with the claimed booking shape, declared
+        # once; otherwise it is dropped and next-api owns exactly the owned list.
+        def ownership(value):return {"name":"PMS_CHANNEX_OWNERSHIP","value":value}
+        def fixture_with(*extra):
+            task=self.claimed_fixture()
+            task["containerDefinitions"][0]["environment"]+=list(extra)
+            return task
+        self.assertEqual(self.env(fixture_with(ownership("claims")))["PMS_CHANNEX_OWNERSHIP"],"claims")
+        once=pause.pause_worker(fixture_with(ownership("claims")));self.assertEqual(once,pause.pause_worker(copy.deepcopy(once)))
+        for extra in ([ownership("list")],[ownership("CLAIMS")],[ownership("")],[ownership("claims"),ownership("list")]):
+            self.assertNotIn("PMS_CHANNEX_OWNERSHIP",self.env(fixture_with(*extra)),extra)
+        task=fixture_with(ownership("claims"))
+        task["containerDefinitions"][0]["environment"]=[e for e in task["containerDefinitions"][0]["environment"] if e["name"]!="PMS_CHANNEX_SCOPE"]
+        self.assertFalse({"PMS_CHANNEX_SCOPE","PMS_CHANNEX_OWNERSHIP"}&self.env(task).keys())
+        task=fixture_with(ownership("claims"));task["containerDefinitions"][0]["secrets"].append({"name":"PMS_CHANNEX_OWNERSHIP","valueFrom":"x"})
+        with self.assertRaises(ValueError):pause.pause_worker(task)
 
     def test_booking_ari_pair_is_kept_only_when_both_are_declared_on_the_exact_booking_shape(self):
         base={"PMS_CHANNEX_REVIEWS_MODE":"mutating","CHANNEX_WEBHOOK_INTAKE_MODE":"observe_only",**pause.PAUSED_ENV,**pause.CONNECTION_ENV,

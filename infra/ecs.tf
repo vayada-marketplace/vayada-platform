@@ -372,6 +372,9 @@ locals {
         { name = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS", value = join(",", var.channex_message_property_ids) },
         ], length(var.channex_message_reply_property_ids) == 0 ? [] : [
         { name = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS", value = join(",", var.channex_message_reply_property_ids) },
+        # VAY-2654: ownership from claims; "list" leaves the task definition as it is.
+        ], var.channex_claimed_scope == "off" || var.channex_claimed_ownership == "list" ? [] : [
+        { name = "PMS_CHANNEX_OWNERSHIP", value = "claims" },
       ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
@@ -619,6 +622,11 @@ resource "aws_ecs_task_definition" "services" {
     precondition {
       condition     = each.key != "next-target-backend" || var.channex_claimed_scope == "off" || var.channex_connection_worker_enabled
       error_message = "The claimed Channex scope requires the enabled, preflighted connection worker."
+    }
+
+    precondition {
+      condition     = each.key != "next-target-backend" || var.channex_claimed_ownership == "list" || var.channex_claimed_scope != "off"
+      error_message = "VAY-2654: channex_claimed_ownership = claims requires the claimed Channex scope."
     }
 
     precondition {
