@@ -142,7 +142,7 @@ case "${mode}" in
       # pms.channel_room_type_mappings, only once 0580's insert policy exists; self-serve_revoke takes it
       # back. Every other mode leaves it out, so an image listing it never gets it by another grant.
       [[ "$#" -eq 2 && "$2" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-        echo "Channex connection/claimed/delivery/batch grant, preflight and revoke require the immutable image digest." >&2; exit 2;
+        echo "Channex connection/claimed/delivery/batch/self-serve grant, preflight and revoke require the immutable image digest." >&2; exit 2;
       }
       channex_scope="connection"
       if [[ "${mode}" != *channex-connection-worker ]]; then

@@ -151,7 +151,7 @@ class ChannexWorkerDatabaseTest(unittest.TestCase):
         worker_code = (ROOT / 'scripts/channex-management-worker-database.mjs').read_text()
         self.assertIn('channexScope === "connection" || claimed', worker_code)
         self.assertIn('connection ? propertyId !== undefined :', worker_code)
-        self.assertIn('{connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch||selfServe,offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke,...(selfServe&&!revoke?{selfServeProvisioning:true}:{})}', worker_code)
+        self.assertIn('{connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch||(selfServe&&!revoke),offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke,...(selfServe&&!revoke?{selfServeProvisioning:true}:{})}', worker_code)
         self.assertIn("INSERT INTO platform.channex_management_worker_operations(operation_type) VALUES('enable')", worker_code)
         self.assertIn('channex_worker_operation_scope_mismatch', worker_code)
         self.assertIn('provision_scope="channex_management"', runner)
@@ -450,9 +450,10 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
         statements = run["statements"]
         order = [statements.index(s) for s in (
             "REVOKE INSERT ON pms.channel_room_type_mappings FROM vayada_next_channex_management_worker",
-            'BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false}', "COMMIT")]
+            'BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false,"availabilityBatch":false}', "COMMIT")]
         self.assertEqual(order, sorted(order))
         self.assertNotIn(self.MAPPING_INSERT, statements)
+        # The revoke never needs the claimed scope, so it still works after claimed_revoke.
 
     def test_other_modes_never_grant_the_mapping_insert_and_preflight_self_serve_only_reads(self):
         for scope in ("connection", "claimed", "batch", "delivery"):

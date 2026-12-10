@@ -44,7 +44,7 @@ try {
   await client.query("SET search_path TO pg_catalog");
   const propertyId = process.env.PMS_CHANNEX_STAGING_RESTRICTIONS_PROPERTY_ID;
   if (connection ? propertyId !== undefined : !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(propertyId??"")) throw new Error("channex_worker_property_required");
-  const scope = connection ? {connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch||selfServe,offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke,...(selfServe&&!revoke?{selfServeProvisioning:true}:{})} : {propertyId};
+  const scope = connection ? {connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch||(selfServe&&!revoke),offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke,...(selfServe&&!revoke?{selfServeProvisioning:true}:{})} : {propertyId};
   const claimedTable = "platform.channex_management_worker_claimed_operations";
   await client.query("BEGIN");
   const existingPolicyConsumerRoles = (await client.query(
