@@ -1,0 +1,6 @@
+# VAY-2656: reviewed next-api images whose Channex worker boundary lists the claimed room-type mapping
+# insert (optionalChannexClaimedGrants, app part 2a with migration 0580) and accepts the post-0580
+# database. Only a listed digest may run --grant-channex-self-serve-worker,
+# --preflight-channex-self-serve-worker or --revoke-channex-self-serve-worker. Admit an image by adding
+# one line: <app main sha> <ECR digest>. Each digest must also be in next-api-split-compatible-images.txt.
+# Empty until the first image with part 2a is live.

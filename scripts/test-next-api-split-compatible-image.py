@@ -454,6 +454,8 @@ class CompatibleImageTest(unittest.TestCase):
         self.assertTrue(listed("next-api-channex-delivery-worker-images.txt") <= split)
         # VAY-2565: the batch worker list (images whose boundary accepts the post-0561 database) too.
         self.assertTrue(listed("next-api-channex-batch-worker-images.txt") <= split)
+        # VAY-2656: the self-serve worker list (images whose boundary lists the 0580 mapping insert) too.
+        self.assertTrue(listed("next-api-channex-self-serve-worker-images.txt") <= split)
         # VAY-2605: the message guard counts from the batch 42 image, which must stay on the claimed list.
         self.assertIn(BATCH_42_DIGEST, {digest for _, digest in claimed})
 

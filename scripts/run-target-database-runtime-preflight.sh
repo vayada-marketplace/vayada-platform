@@ -100,7 +100,7 @@ case "${mode}" in
       fi
     fi
     ;;
-  --provision-channex-management-worker|--grant-channex-management-worker|--preflight-channex-management-worker|--grant-channex-connection-worker|--preflight-channex-connection-worker|--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker)
+  --provision-channex-management-worker|--grant-channex-management-worker|--preflight-channex-management-worker|--grant-channex-connection-worker|--preflight-channex-connection-worker|--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker|--grant-channex-self-serve-worker|--preflight-channex-self-serve-worker|--revoke-channex-self-serve-worker)
     ca_required=true
     family="vayada-next-api-db-runtime-preflight"
     code_file="channex-management-worker-database.mjs"
@@ -115,7 +115,7 @@ case "${mode}" in
       secret_parameter="/vayada/prod/db-marketplace-url"
       extra_secret_name="PMS_CHANNEX_MANAGEMENT_DATABASE_URL"
       extra_secret_parameter="/vayada/prod/target-database-channex-management-worker-url"
-    elif [[ "${mode}" == *channex-connection-worker || "${mode}" == *channex-claimed-worker || "${mode}" == *channex-delivery-worker || "${mode}" == *channex-batch-worker ]]; then
+    elif [[ "${mode}" == *channex-connection-worker || "${mode}" == *channex-claimed-worker || "${mode}" == *channex-delivery-worker || "${mode}" == *channex-batch-worker || "${mode}" == *channex-self-serve-worker ]]; then
       # VAY-2055: operation scope ('enable' for unbound hotels); no property argument.
       # VAY-2108: the claimed scope (sync_ari, provision for owned hotels) on top of it, and the
       # D3 delivery scope (the 0520 delivery tables) on top of that. Their modes run only on a
@@ -123,6 +123,24 @@ case "${mode}" in
       # (delivery) database: one list per scope pins those digests, one line per admitted image.
       # VAY-2565: the batch scope (the 0560 batched availability tables, row security 0561) works
       # the same way, on images whose boundary accepts the post-0561 database.
+      # VAY-2656: the self-serve scope (the claimed room-type mapping insert, app 0580) too, on images
+      # whose boundary lists it (scripts/next-api-channex-self-serve-worker-images.txt).
+      # VAYADA_DB_CHANNEX_SCOPE for channex-management-worker-database.mjs (moved here for its size budget):
+      # The checked-in runner selects grant vs preflight; the matrix is shipped in the
+      # attested application image, shared with the worker startup check.
+      # VAYADA_DB_CHANNEX_SCOPE=connection (VAY-2055) admits the 'enable' operation for
+      # unbound hotels instead of one canary property; the allowlist is left untouched.
+      # VAYADA_DB_CHANNEX_SCOPE=claimed (VAY-2108, app 0519) adds, on top of the connection scope, the
+      # worker's SELECT on the owner table platform.channex_management_worker_claimed_operations and
+      # its two rows (sync_ari, provision); claimed_revoke takes both back. The claimed table is not
+      # in the privilege matrix on purpose: the matrix gates every next-api start.
+      # VAYADA_DB_CHANNEX_SCOPE=delivery (VAY-2108 D3, app 0520/0521) grants the matrix entries of the
+      # optional delivery relations on top of the claimed scope; delivery_revoke takes them back.
+      # VAYADA_DB_CHANNEX_SCOPE=batch (VAY-2565, app 0560/0561) does the same for the four batched
+      # availability relations; batch_revoke takes them back. Every other mode leaves them out.
+      # VAYADA_DB_CHANNEX_SCOPE=self-serve (VAY-2656, app 0580) grants the claimed-only INSERT on
+      # pms.channel_room_type_mappings, only once 0580's insert policy exists; self-serve_revoke takes it
+      # back. Every other mode leaves it out, so an image listing it never gets it by another grant.
       [[ "$#" -eq 2 && "$2" =~ ^sha256:[a-f0-9]{64}$ ]] || {
         echo "Channex connection/claimed/delivery/batch grant, preflight and revoke require the immutable image digest." >&2; exit 2;
       }

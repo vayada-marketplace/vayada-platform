@@ -32,6 +32,7 @@ class Client {
     if (/SELECT operation_type FROM platform\\.channex_management_worker_claimed_operations/.test(text)) return { rows: (scenario.claimedRows ?? []).map(operation_type => ({ operation_type })), rowCount: 0 };
     if (/SELECT operation_type FROM platform\\.channex_management_worker_operations/.test(text)) return { rows: (scenario.operationRows ?? ["enable"]).map(operation_type => ({ operation_type })), rowCount: 0 };
     if (/SELECT property_id::text FROM platform\\.channex_management_worker_properties/.test(text)) return { rows: [], rowCount: 0 };
+    if (/FROM pg_policies WHERE schemaname='pms' AND tablename='channel_room_type_mappings'/.test(text)) return { rows: [{ count: scenario.selfServePolicy === false ? 0 : 1 }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   }
 }
@@ -44,11 +45,13 @@ export const CHANNEX_MANAGEMENT_WORKER_ROLE = "vayada_next_channex_management_wo
 export const channexManagementWorkerPrivileges = {
   "platform.channex_management_worker_operations": { SELECT: true },
   "pms.channel_connections": { SELECT: true, UPDATE: ["connection_status", "updated_at"] },
+  ${scenario.selfServeImage ? '"pms.channel_room_type_mappings": { SELECT: true, INSERT: ["property_id", "connection_id", "room_type_id", "external_room_type_id", "status"], UPDATE: ["id"] },' : ""}
   ${scenario.deliveryImage ? '"pms.channex_offer_ari_deliveries": { SELECT: true, INSERT: ["target_id"], UPDATE: ["state"] }, "pms.channex_offer_ari_delivery_dates": { SELECT: true, INSERT: ["delivery_id"] }, "pms.channex_offer_ari_delivery_receipts": { SELECT: true, INSERT: ["id"] },' : ""}
   ${scenario.batchImage ? '"pms.channex_room_availability_deliveries": { SELECT: true, INSERT: ["job_attempt_id"], UPDATE: ["state"] }, "pms.channex_room_availability_delivery_nights": { SELECT: true, INSERT: ["delivery_id"] }, "pms.channex_room_availability_delivery_receipts": { SELECT: true, INSERT: ["id"] }, "pms.channex_room_availability_delivery_night_checks": { SELECT: true, INSERT: ["delivery_id"] },' : ""}
 };
 ${scenario.deliveryImage ? `export const optionalChannexDeliveryRelations = new Set(${JSON.stringify(scenario.deliveryTables ?? ["pms.channex_offer_ari_deliveries", "pms.channex_offer_ari_delivery_dates", "pms.channex_offer_ari_delivery_receipts"])});` : ""}
 ${scenario.batchImage ? `export const optionalChannexAvailabilityBatchRelations = new Set(${JSON.stringify(scenario.batchTables ?? ["pms.channex_room_availability_deliveries", "pms.channex_room_availability_delivery_nights", "pms.channex_room_availability_delivery_receipts", "pms.channex_room_availability_delivery_night_checks"])});` : ""}
+${scenario.selfServeImage ? `export const optionalChannexClaimedGrants = new Map([["pms.channel_room_type_mappings", ${JSON.stringify(scenario.claimedGrantKinds ?? ["INSERT"])}]]);` : ""}
 `);
 writeFileSync(join(work, "app", "channexManagementWorkerBoundary.js"), `
 export const channexManagementWorkerFunctions = ["platform.channex_management_worker_scope(text,text,uuid)", "pms.enqueue_restriction_ari(uuid,text)"];
