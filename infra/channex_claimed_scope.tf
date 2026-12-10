@@ -38,6 +38,28 @@ variable "channex_owned_property_ids" {
   }
 }
 
+# VAY-2654 (self-serve channel manager, VAY-2652): "claims" makes next-api also own every hotel with an
+# active self-serve or handover claim on a connected or degraded binding with unreserved ids
+# (PMS_CHANNEX_OWNERSHIP=claims), read from the database at start and every minute, so a hotel that
+# connects itself needs no Terraform change. Enable claims (Booking Admin's Airbnb import) never count.
+# "list" (the default) owns exactly channex_owned_property_ids and adds nothing to the task definition.
+# Only with the claimed scope, and only while next-api runs an image with app #4509: an older image
+# ignores the setting and keeps the list. Before switching, run the app's CHANNEX_OWNED_HOTELS_SQL
+# read-only in production and confirm it returns only the hotels meant to be owned (on 2026-12-10:
+# Tiga and Aether). Under "claims" an attach alone makes a hotel owned. A canary never inherits it
+# (scripts/deploy-next-maps-canary.py), and a paused deploy keeps it only next to the claimed booking
+# shape (scripts/pause-next-api-channex-worker.py). Undo: set "list" and apply.
+variable "channex_claimed_ownership" {
+  type        = string
+  default     = "list"
+  description = "How next-api reads its owned Channex hotels under the claimed scope (PMS_CHANNEX_OWNERSHIP): list or claims."
+
+  validation {
+    condition     = contains(["list", "claims"], var.channex_claimed_ownership)
+    error_message = "channex_claimed_ownership must be list or claims."
+  }
+}
+
 # VAY-2108 D3: ongoing offer ARI delivery (PMS_CHANNEX_OFFER_ARI_DELIVERY_ENABLED). It is the only path
 # that keeps a published offer's Channex rate plan current after activation and that sends
 # stop_sell false once the runner's open-sales command opened the offer. The app refuses it without

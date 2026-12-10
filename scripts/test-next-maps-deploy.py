@@ -185,6 +185,20 @@ class DeploymentGuards(unittest.TestCase):
         self.assertEqual(sorted(x["name"] for x in container["secrets"]), ["CHANNEX_API_KEY", "GOOGLE_PLACES_SERVER_API_KEY"])
         self.assertEqual(next(x for x in container["secrets"] if x["name"] == "CHANNEX_API_KEY")["valueFrom"], api["CHANNEX_SECRET"])
 
+    def test_claims_ownership_never_reaches_a_canary(self):
+        # VAY-2654: a canary shares the production database, so it never owns hotels from claims.
+        source = self.claimed_production_source()
+        source["environment"].append({"name": "PMS_CHANNEX_OWNERSHIP", "value": "claims"})
+        for extra in ([], ["--channex-staging"]):
+            with self.subTest(options=extra):
+                events = self.deploy_until_register(extra, json.loads(json.dumps(source)))
+                env = {e["name"] for e in events[-1][1]["environment"]}
+                self.assertNotIn("PMS_CHANNEX_OWNERSHIP", env)
+        events = self.deploy_until_register(["--channex-staging-booking"], json.loads(json.dumps(source)))
+        container = events[-1][1]
+        self.assertNotIn("PMS_CHANNEX_OWNERSHIP", {e["name"] for e in container["environment"] + container["secrets"]})
+        self.assertEqual({e["name"]: e["value"] for e in container["environment"]}["PMS_CHANNEX_OWNED_PROPERTY_IDS"], api["PROPERTY"])
+
     def test_claimed_booking_refuses_an_existing_restrictions_canary_before_mutation(self):
         group = {"TargetGroupName": api["GROUP"], "TargetGroupArn": "canary"}
         host = {"Field": "host-header", "HostHeaderConfig": {"Values": ["next-api.vayada.com"]}}
