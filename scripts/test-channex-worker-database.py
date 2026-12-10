@@ -143,7 +143,7 @@ class ChannexWorkerDatabaseTest(unittest.TestCase):
 
     def test_protected_runner_uses_explicit_image_and_only_worker_secret(self):
         runner = (ROOT / "scripts/run-target-database-runtime-preflight.sh").read_text()
-        self.assertIn('--provision-channex-management-worker|--grant-channex-management-worker|--preflight-channex-management-worker|--grant-channex-connection-worker|--preflight-channex-connection-worker|--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker)', runner)
+        self.assertIn('--provision-channex-management-worker|--grant-channex-management-worker|--preflight-channex-management-worker|--grant-channex-connection-worker|--preflight-channex-connection-worker|--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker|--grant-channex-self-serve-worker|--preflight-channex-self-serve-worker|--revoke-channex-self-serve-worker)', runner)
         # VAY-2055: the connection scope takes only the image digest and admits the operation, not a property.
         self.assertIn('channex_scope="connection"', runner)
         self.assertIn('"$2" =~ ^sha256:[a-f0-9]{64}$', runner)
@@ -151,7 +151,7 @@ class ChannexWorkerDatabaseTest(unittest.TestCase):
         worker_code = (ROOT / 'scripts/channex-management-worker-database.mjs').read_text()
         self.assertIn('channexScope === "connection" || claimed', worker_code)
         self.assertIn('connection ? propertyId !== undefined :', worker_code)
-        self.assertIn('{connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch,offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke}', worker_code)
+        self.assertIn('{connectionScope:true,claimedScope:(claimed&&!revoke)||delivery||batch||(selfServe&&!revoke),offerDelivery:delivery&&!revoke,availabilityBatch:batch&&!revoke,...(selfServe&&!revoke?{selfServeProvisioning:true}:{})}', worker_code)
         self.assertIn("INSERT INTO platform.channex_management_worker_operations(operation_type) VALUES('enable')", worker_code)
         self.assertIn('channex_worker_operation_scope_mismatch', worker_code)
         self.assertIn('provision_scope="channex_management"', runner)
@@ -420,13 +420,63 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
             return subprocess.run(["bash", str(ROOT / "scripts/run-target-database-runtime-preflight.sh"), *args],
                                   capture_output=True, text=True, env={**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"})
 
+    MAPPING_INSERT = "GRANT INSERT(property_id,connection_id,room_type_id,external_room_type_id,status) ON pms.channel_room_type_mappings TO vayada_next_channex_management_worker"
+
+    def test_grant_self_serve_adds_the_mapping_insert_only_after_its_policy(self):
+        # VAY-2656: the claimed room-type mapping insert (app 0580) comes only from its own mode.
+        run = self.run_script(grant=True, user="vayada_target_prod_user", selfServeImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve"})
+        self.assertEqual(run["status"], 0, run["stderr"])
+        self.assertEqual(json.loads(run["stdout"])["scope"], "self-serve")
+        statements = run["statements"]
+        policy = next(s for s in statements if "FROM pg_policies WHERE schemaname='pms' AND tablename='channel_room_type_mappings'" in s)
+        order = [statements.index(s) for s in (policy, self.MAPPING_INSERT,
+            'BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false,"selfServeProvisioning":true}', "COMMIT")]
+        self.assertEqual(order, sorted(order))
+        # Without 0580's policy the grant is refused and nothing is granted.
+        run = self.run_script(grant=True, user="vayada_target_prod_user", selfServeImage=True, selfServePolicy=False, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve"})
+        self.assertEqual(run["status"], 1)
+        self.assertIn("channex_worker_self_serve_policy_missing", run["stderr"])
+        self.assertNotIn(self.MAPPING_INSERT, run["statements"])
+        self.assertIn("ROLLBACK", run["statements"])
+        # An image that doesn't list the optional grant can't run the mode.
+        for scenario in (dict(), dict(selfServeImage=True, claimedGrantKinds=["UPDATE"])):
+            run = self.run_script(grant=True, user="vayada_target_prod_user", env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve"}, **scenario)
+            self.assertEqual(run["status"], 1)
+            self.assertIn("channex_worker_self_serve_scope_unsupported", run["stderr"])
+
+    def test_revoke_self_serve_takes_the_mapping_insert_back(self):
+        run = self.run_script(grant=True, user="vayada_target_prod_user", selfServeImage=True, selfServePolicy=False, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve_revoke"})
+        self.assertEqual(run["status"], 0, run["stderr"])
+        statements = run["statements"]
+        order = [statements.index(s) for s in (
+            "REVOKE INSERT ON pms.channel_room_type_mappings FROM vayada_next_channex_management_worker",
+            'BOUNDARY {"connectionScope":true,"claimedScope":false,"offerDelivery":false,"availabilityBatch":false}', "COMMIT")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn(self.MAPPING_INSERT, statements)
+        # The revoke never needs the claimed scope, so it still works after claimed_revoke.
+
+    def test_other_modes_never_grant_the_mapping_insert_and_preflight_self_serve_only_reads(self):
+        for scope in ("connection", "claimed", "batch", "delivery"):
+            with self.subTest(scope=scope):
+                run = self.run_script(grant=True, user="vayada_target_prod_user", selfServeImage=True, deliveryImage=True, batchImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": scope})
+                self.assertEqual(run["status"], 0, run["stderr"])
+                self.assertNotIn(self.MAPPING_INSERT, run["statements"])
+                self.assertIn("GRANT SELECT ON pms.channel_room_type_mappings TO vayada_next_channex_management_worker", run["statements"])
+        run = self.run_script(selfServeImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve"})
+        self.assertEqual(run["status"], 0, run["stderr"])
+        self.assertIn('BOUNDARY {"connectionScope":true,"claimedScope":true,"offerDelivery":false,"availabilityBatch":false,"selfServeProvisioning":true}', run["statements"])
+        self.assertFalse(any(s.split()[0] in {"GRANT", "REVOKE", "INSERT", "DELETE", "LOCK"} for s in run["statements"]))
+        # The revoke is an owner-only grant mode.
+        run = self.run_script(selfServeImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve_revoke"})
+        self.assertEqual(run["status"], 1)
+
     def test_runner_claimed_modes_take_one_listed_digest_and_use_the_owner_only_for_grant_and_revoke(self):
         runner = (ROOT / "scripts/run-target-database-runtime-preflight.sh").read_text()
-        self.assertIn("--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker)", runner)
+        self.assertIn("--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker|--grant-channex-self-serve-worker|--preflight-channex-self-serve-worker|--revoke-channex-self-serve-worker)", runner)
         self.assertIn('next-api-channex-${channex_scope}-worker-images.txt', runner)
         self.assertIn('[[ "${mode}" == --revoke-* ]] && channex_scope="${channex_scope}_revoke"', runner)
         self.assertIn('if [[ "${mode}" == --grant-* || "${mode}" == --revoke-* ]]; then', runner)
-        self.assertIn('|| "${mode}" == *channex-claimed-worker || "${mode}" == *channex-delivery-worker || "${mode}" == *channex-batch-worker ]]; then', runner)
+        self.assertIn('|| "${mode}" == *channex-claimed-worker || "${mode}" == *channex-delivery-worker || "${mode}" == *channex-batch-worker || "${mode}" == *channex-self-serve-worker ]]; then', runner)
         for kind in ("claimed", "delivery", "batch"):
             listed = self.B40 if kind == "batch" else self.R4
             for mode in (f"--grant-channex-{kind}-worker", f"--preflight-channex-{kind}-worker", f"--revoke-channex-{kind}-worker"):
@@ -444,6 +494,15 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
                     result = self.runner(mode, listed)
                     self.assertEqual(result.returncode, 7, result.stderr)
                     self.assertNotIn("not listed", result.stderr)
+
+    def test_runner_self_serve_modes_refuse_an_unlisted_digest(self):
+        # VAY-2656: scripts/next-api-channex-self-serve-worker-images.txt is empty until part 2a is live.
+        for mode in ("--grant-channex-self-serve-worker", "--preflight-channex-self-serve-worker", "--revoke-channex-self-serve-worker"):
+            with self.subTest(mode=mode):
+                result = self.runner(mode, self.B40)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("not listed in scripts/next-api-channex-self-serve-worker-images.txt", result.stderr)
+                self.assertEqual(self.runner(mode).returncode, 2)
 
     def runner_task(self, mode, digest, fixture_kind=None):
         """Run the runner end to end against a stubbed aws (and the real RDS CA bundle download)."""
