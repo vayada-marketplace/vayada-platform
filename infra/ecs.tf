@@ -455,11 +455,14 @@ locals {
       ], local.next_web_server_environment)
       secrets = []
     }
+    # VAY-2515 (decision 277): 0.5 vCPU. At 0.25 vCPU a burst of page loads with a cold image cache
+    # (after each deploy) held the one task at ~100% CPU, and its server-side fetches to next-api
+    # timed out. 1024 MB is the smallest Fargate memory size for 0.5 vCPU.
     next-booking-frontend = {
       name           = "vayada-next-booking-frontend"
       container_port = 3002
-      cpu            = 256
-      memory         = 512
+      cpu            = 512
+      memory         = 1024
       health_check   = "/en"
       log_group      = "/ecs/vayada-next-booking-frontend"
       environment = concat([
