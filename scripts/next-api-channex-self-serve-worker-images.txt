@@ -4,3 +4,4 @@
 # --preflight-channex-self-serve-worker or --revoke-channex-self-serve-worker. Admit an image by adding
 # one line: <app main sha> <ECR digest>. Each digest must also be in next-api-split-compatible-images.txt.
 # Empty until the first image with part 2a is live.
+2a72b0570b978bc4892026036fa0e3ce965f712f sha256:03a69a1e3a79a31260ba5a9c263a8716dd78b8d91339375171815cdc98facbc7
