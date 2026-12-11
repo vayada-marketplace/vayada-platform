@@ -249,6 +249,15 @@ def disable_claims_ownership(container):
     container["secrets"] = [e for e in container.get("secrets", []) if e["name"] != "PMS_CHANNEX_OWNERSHIP"]
 
 
+def disable_self_serve(container):
+    """VAY-2656: a canary never runs the self-serve Channex set-up. Production may let pilot hotels
+    connect themselves (PMS_CHANNEX_SELF_SERVE, PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS), which needs
+    ownership from claims; dropping both turns it off."""
+    names = {"PMS_CHANNEX_SELF_SERVE", "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS"}
+    container["environment"] = [e for e in container["environment"] if e["name"] not in names]
+    container["secrets"] = [e for e in container.get("secrets", []) if e["name"] not in names]
+
+
 def disable_channex_messages(container):
     """VAY-2605: a canary never imports or sends Booking.com and Airbnb messages. Production may list its
     hotels (PMS_CHANNEX_MESSAGE_PROPERTY_IDS, PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS); the app refuses
@@ -653,6 +662,7 @@ def main():
     disable_availability_batch(source)
     disable_channex_messages(source)
     disable_claims_ownership(source)
+    disable_self_serve(source)
     source["environment"] = [e for e in source["environment"] if e["name"] not in {"PUBLIC_HOTEL_PROFILE_SOURCE", "GOOGLE_NEARBY_ENABLED", "API_BACKGROUND_WORKERS_ENABLED"}]
     source["environment"] += [{"name": "PUBLIC_HOTEL_PROFILE_SOURCE", "value": "active_publication"}, {"name": "GOOGLE_NEARBY_ENABLED", "value": "true"}, {"name": "API_BACKGROUND_WORKERS_ENABLED", "value": "false"}]
     source["secrets"] = [e for e in source["secrets"] if e["name"] != "GOOGLE_PLACES_SERVER_API_KEY"]
