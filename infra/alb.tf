@@ -85,6 +85,15 @@ locals {
       host     = "admin.vayada.com"
       redirect = { host = "next-admin.vayada.com", path = "/" }
     }
+    # VAY-2669: www.vayada.com is a DNS-only CNAME to this load balancer. With no rule of its own it
+    # fell to the catch-all (99) and showed an empty booking page, or a 404 for old links. Every www
+    # request goes to the landing for good (301), keeping path and query, so the landing's own
+    # redirects (such as /hotel-creator-network) then apply.
+    www = {
+      priority = 16
+      host     = "www.vayada.com"
+      redirect = { host = "vayada.com", path = "/#{path}", query = "#{query}", status_code = "HTTP_301" }
+    }
     booking-api = {
       priority     = 20
       host         = "booking-api.vayada.com"
@@ -248,8 +257,8 @@ resource "aws_lb_listener_rule" "services" {
         port        = "443"
         host        = action.value.host
         path        = action.value.path
-        query       = ""
-        status_code = "HTTP_302"
+        query       = try(action.value.query, "")
+        status_code = try(action.value.status_code, "HTTP_302")
       }
     }
   }
