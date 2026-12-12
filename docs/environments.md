@@ -68,6 +68,7 @@ a separate cutover ticket says otherwise:
 | Hostname | Current routing owner |
 | --- | --- |
 | `vayada.com` | Existing public site routing |
+| `www.vayada.com` | 301 to `https://vayada.com` with path and query, at the load balancer (DNS-only CNAME to `vayada-backend-alb`), VAY-2669 |
 | `app.vayada.com` | 302 to Booking Admin (`/setup*` → `/setup`, else `/login`), VAY-2259 |
 | `api.vayada.com` | 410 at the load balancer (retired Marketplace API), VAY-2259 |
 | `booking-api.vayada.com` | Legacy Booking API; its POST/DELETE `/admin/settings/custom-domain` answer 409 at the load balancer (old Booking Admin can't change domains), VAY-2579 |
