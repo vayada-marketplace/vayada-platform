@@ -554,9 +554,13 @@ esac
                                     ("--preflight-channex-delivery-worker", "delivery", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL"),
                                     ("--grant-channex-batch-worker", "batch", "TARGET_DATABASE_MIGRATION_URL"),
                                     ("--revoke-channex-batch-worker", "batch_revoke", "TARGET_DATABASE_MIGRATION_URL"),
-                                    ("--preflight-channex-batch-worker", "batch", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL")):
+                                    ("--preflight-channex-batch-worker", "batch", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL"),
+                                    # VAY-2656: the self-serve modes get the pinned root too, or they exceed the override limit.
+                                    ("--grant-channex-self-serve-worker", "self-serve", "TARGET_DATABASE_MIGRATION_URL"),
+                                    ("--revoke-channex-self-serve-worker", "self-serve_revoke", "TARGET_DATABASE_MIGRATION_URL"),
+                                    ("--preflight-channex-self-serve-worker", "self-serve", "PMS_CHANNEX_MANAGEMENT_DATABASE_URL")):
             with self.subTest(mode=mode):
-                kind = next((k for k in ("delivery", "batch") if f"channex-{k}-worker" in mode), None)
+                kind = next((k for k in ("delivery", "batch", "self-serve") if f"channex-{k}-worker" in mode), None)
                 overrides, definition, stdout = self.runner_task(mode, self.R4, fixture_kind=kind)
                 self.assertLessEqual(len(json.dumps(overrides, separators=(",", ":"))), 8192)
                 [container] = overrides["containerOverrides"]
