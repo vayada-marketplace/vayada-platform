@@ -147,7 +147,7 @@ class CompatibleImageTest(unittest.TestCase):
         self.assertEqual(run("pms-backend", "other", "tag", []).returncode, 0)
 
     def scripts_with_claimed_images(self, directory: Path, digests: list[str], ari_digests: list[str] = (), delivery_digests: list[str] = (),
-                                    batch_digests: list[str] = ()) -> Path:
+                                    batch_digests: list[str] = (), self_serve_digests: list[str] = ()) -> Path:
         for name in ("assert-next-api-split-compatible-image.py", "assert-planned-channex-claimed-image.py",
                      "next-api-split-compatible-images.txt", "next-api-ongoing-export-compatible-images.txt"):
             (directory / name).write_text((ROOT / "scripts" / name).read_text())
@@ -159,7 +159,35 @@ class CompatibleImageTest(unittest.TestCase):
             "# fixture\n" + "".join(f"{digest[7:47]} {digest}\n" for digest in delivery_digests))
         (directory / "next-api-channex-batch-worker-images.txt").write_text(
             "# fixture\n" + "".join(f"{digest[7:47]} {digest}\n" for digest in batch_digests))
+        (directory / "next-api-channex-self-serve-worker-images.txt").write_text(
+            "# fixture\n" + "".join(f"{digest[7:47]} {digest}\n" for digest in self_serve_digests))
         return directory
+
+    def test_self_serve_deploys_and_rolls_back_only_to_listed_images(self) -> None:
+        # VAY-2656: an image whose boundary doesn't list a live self-serve grant refuses to start.
+        global CHECK
+        original = CHECK
+        claimed = [{"name": "FINANCE_EXPORT_WORKER_ENABLED", "value": "false"}, {"name": "PMS_CHANNEX_SCOPE", "value": "claimed"},
+                   {"name": "PMS_CHANNEX_ARI_SYNC_MODE", "value": "mutating"}]
+        self_serve = claimed + [{"name": "PMS_CHANNEX_SELF_SERVE", "value": "true"}]
+        with tempfile.TemporaryDirectory() as directory:
+            CHECK = self.scripts_with_claimed_images(Path(directory), [DIGEST, VAY_846_DIGEST], [DIGEST, VAY_846_DIGEST],
+                                                     self_serve_digests=[DIGEST]) / original.name
+            try:
+                def deploy(digest, environment, secrets=None):
+                    return run("next-target-backend", "vayada-next-api", digest, [], environment=environment, secrets=secrets or [])
+                result = deploy(DIGEST, self_serve)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # The same check runs for the rollback digest: an image off the self-serve list is refused.
+                result = deploy(VAY_846_DIGEST, self_serve)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("set channex_self_serve false and revoke the self-serve worker grant", result.stderr)
+                # Self-serve off: the list is not consulted.
+                self.assertEqual(deploy(VAY_846_DIGEST, claimed).returncode, 0)
+                # The switch is never a secret.
+                self.assertNotEqual(deploy(DIGEST, claimed, [{"name": "PMS_CHANNEX_SELF_SERVE", "valueFrom": "x"}]).returncode, 0)
+            finally:
+                CHECK = original
 
     def test_batched_availability_deploys_and_rolls_back_only_to_listed_images(self) -> None:
         # VAY-2565: while a hotel is listed for batched availability, the digest must be on the batch worker list.

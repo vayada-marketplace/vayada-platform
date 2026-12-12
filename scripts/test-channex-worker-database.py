@@ -470,6 +470,29 @@ class ChannexClaimedWorkerScopeTest(unittest.TestCase):
         run = self.run_script(selfServeImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve_revoke"})
         self.assertEqual(run["status"], 1)
 
+    def test_bank_transfer_read_comes_only_from_the_self_serve_grant_and_leaves_with_its_revoke(self):
+        # VAY-2656: an image that lists the read (optionalChannexReadGrants) gets it only from the self-serve
+        # grant. An older image refuses to start while the grant exists, so no other mode, a revoke included,
+        # may add it with the new digest before that image is rolled out everywhere, or after a revoke.
+        read = "GRANT SELECT(property_id,enabled) ON finance.bank_transfer_destinations TO vayada_next_channex_management_worker"
+        revoke = "REVOKE SELECT ON finance.bank_transfer_destinations FROM vayada_next_channex_management_worker"
+        expected = {"self-serve": [read], "self-serve_revoke": [revoke]}
+        for scope in ("connection", "claimed", "claimed_revoke", "delivery", "delivery_revoke", "batch", "batch_revoke", "self-serve", "self-serve_revoke"):
+            with self.subTest(scope=scope):
+                run = self.run_script(grant=True, user="vayada_target_prod_user", deliveryImage=True, batchImage=True, selfServeImage=True,
+                                      readGrantImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": scope})
+                self.assertEqual(run["status"], 0, run["stderr"])
+                statements = run["statements"]
+                self.assertEqual([s for s in statements if "bank_transfer_destinations" in s], expected.get(scope, []))
+                self.assertEqual(self.MAPPING_INSERT in statements, scope == "self-serve")
+                # The boundary is asserted after the last grant or revoke, then the transaction commits.
+                boundary = max(i for i, s in enumerate(statements) if s.startswith("BOUNDARY"))
+                self.assertGreater(boundary, max(i for i, s in enumerate(statements) if s.startswith(("GRANT ", "REVOKE "))))
+                self.assertEqual(statements[-1], "COMMIT")
+        # An image that doesn't list the read is never granted it.
+        run = self.run_script(grant=True, user="vayada_target_prod_user", selfServeImage=True, env={"VAYADA_DB_CHANNEX_SCOPE": "self-serve"})
+        self.assertFalse(any("bank_transfer_destinations" in s for s in run["statements"]))
+
     def test_runner_claimed_modes_take_one_listed_digest_and_use_the_owner_only_for_grant_and_revoke(self):
         runner = (ROOT / "scripts/run-target-database-runtime-preflight.sh").read_text()
         self.assertIn("--grant-channex-claimed-worker|--preflight-channex-claimed-worker|--revoke-channex-claimed-worker|--grant-channex-delivery-worker|--preflight-channex-delivery-worker|--revoke-channex-delivery-worker|--grant-channex-batch-worker|--preflight-channex-batch-worker|--revoke-channex-batch-worker|--grant-channex-self-serve-worker|--preflight-channex-self-serve-worker|--revoke-channex-self-serve-worker)", runner)

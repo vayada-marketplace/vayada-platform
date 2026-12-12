@@ -7,8 +7,8 @@ const { channexManagementWorkerPrivileges, CHANNEX_MANAGEMENT_WORKER_ROLE: role 
 const deliveryRelations = privileges.optionalChannexDeliveryRelations ?? new Set();
 // VAY-2565: so do the batched availability relations (app 0560, row security 0561).
 const batchRelations = privileges.optionalChannexAvailabilityBatchRelations ?? new Set();
-// VAY-2656: the D7b mapping insert (0580) too.
-const claimedGrants = privileges.optionalChannexClaimedGrants ?? new Map();
+// VAY-2656: so do the D7b mapping insert (0580) and the bank-transfer read: only the self-serve modes touch them.
+const claimedGrants = new Map([...privileges.optionalChannexClaimedGrants ?? [], ...privileges.optionalChannexReadGrants ?? []]);
 import { policyConsumerRoleCandidates, selectPolicyConsumerRoles } from "./channex-policy-consumer-roles.mjs";
 const policyConsumerFunctions = channexManagementWorkerFunctions.filter(name =>
   name.startsWith("platform."),
@@ -89,7 +89,7 @@ try {
       if (selfServe) {
         const policy = (await client.query("SELECT count(*)::int AS count FROM pg_policies WHERE schemaname='pms' AND tablename='channel_room_type_mappings' AND policyname='channex_management_worker_insert'")).rows[0];
         if (!revoke && policy.count !== 1) throw new Error("channex_worker_self_serve_policy_missing");
-        if (revoke) await client.query(`REVOKE INSERT ON ${mappingTable} FROM ${role}`);
+        if (revoke) for (const [table,kinds] of claimedGrants) await client.query(`REVOKE ${kinds.join(",")} ON ${table} FROM ${role}`);
       }
     } else {
       await client.query("LOCK TABLE platform.channex_management_worker_properties IN EXCLUSIVE MODE");

@@ -139,8 +139,9 @@ case "${mode}" in
       # VAYADA_DB_CHANNEX_SCOPE=batch (VAY-2565, app 0560/0561) does the same for the four batched
       # availability relations; batch_revoke takes them back. Every other mode leaves them out.
       # VAYADA_DB_CHANNEX_SCOPE=self-serve (VAY-2656, app 0580) grants the claimed-only INSERT on
-      # pms.channel_room_type_mappings, only once 0580's insert policy exists; self-serve_revoke takes it
-      # back. Every other mode leaves it out, so an image listing it never gets it by another grant.
+      # pms.channel_room_type_mappings, only once 0580's insert policy exists, and the image's
+      # optionalChannexReadGrants (the bank-transfer read); self-serve_revoke takes them back. Every
+      # other mode leaves them out, so an image listing them never gets them by another grant.
       [[ "$#" -eq 2 && "$2" =~ ^sha256:[a-f0-9]{64}$ ]] || {
         echo "Channex connection/claimed/delivery/batch/self-serve grant, preflight and revoke require the immutable image digest." >&2; exit 2;
       }
