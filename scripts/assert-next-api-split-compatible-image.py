@@ -99,6 +99,14 @@ def main() -> None:
         batch = dict(line.split() for line in Path(__file__).with_name("next-api-channex-batch-worker-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#"))
         if batch_secret or digest not in batch.values():
             fail("set channex_availability_batch_property_ids to [] before deploying an image without batched Channex availability support")
+    # VAY-2656: while self-serve set-up is on, the worker login holds the self-serve grants. An image that
+    # doesn't list them in its worker boundary refuses to start, so only images on the self-serve list
+    # deploy (or roll back). Once a new self-serve grant is live, the images before it leave that list.
+    self_serve_secret = any(s.get("name") == "PMS_CHANNEX_SELF_SERVE" for s in containers[0].get("secrets", []))
+    if self_serve_secret or any(e.get("name") == "PMS_CHANNEX_SELF_SERVE" and e.get("value") for e in environment):
+        self_serve = dict(line.split() for line in Path(__file__).with_name("next-api-channex-self-serve-worker-images.txt").read_text().splitlines() if line.strip() and not line.startswith("#"))
+        if self_serve_secret or digest not in self_serve.values():
+            fail("set channex_self_serve false and revoke the self-serve worker grant before deploying an image that is not on the self-serve worker list")
     # VAY-2605: while a hotel is on the message lists, its Channex connection has the Messages app flag
     # (0564) and staff reply from the Inbox. An older image ignores the lists and offers a reply box that
     # fails on send, so only images from release batch 42 on deploy (or roll back).

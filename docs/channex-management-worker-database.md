@@ -346,6 +346,53 @@ next-api first, then apply, and check the serving task definition afterwards.
 
 Revoke only while no hotel is listed **and** no hotel has ever sent a batch. Once a hotel has sent batches, the sync judges its nights by the batch tables. Without the grant, it would judge them by single-night sends only.
 
+## Self-serve set-up: the mapping insert and the bank-transfer read (VAY-2656)
+
+Two grants belong to the self-serve scope. The app's image lists them as optional, and only the modes
+below add or remove them. Every other Channex worker mode, a revoke included, leaves them alone.
+
+| Grant | Listed in the image as | Images that list it |
+| --- | --- | --- |
+| INSERT on `pms.channel_room_type_mappings` (needs app 0580's policy) | `optionalChannexClaimedGrants` | every image on the self-serve list |
+| SELECT (`property_id`, `enabled`) on `finance.bank_transfer_destinations` | `optionalChannexReadGrants` | from the release with app #4551 |
+
+The worker needs the read for any hotel that accepts bank transfer: before it creates or updates a
+rate, it checks that the hotel has an enabled bank destination. The encrypted bank details stay closed.
+The table has no row security, so the two columns are readable for every hotel.
+
+```sh
+# Migration owner: adds both grants. Ends with the boundary check {claimedScope, selfServeProvisioning}.
+bash scripts/run-target-database-runtime-preflight.sh --grant-channex-self-serve-worker sha256:LISTED_IMAGE_DIGEST
+# Worker login, read-only: the same boundary. It requires the insert, but not the read: the read stays
+# optional, so a PASS here does not prove that it exists. The grant mode's PASS does.
+bash scripts/run-target-database-runtime-preflight.sh --preflight-channex-self-serve-worker sha256:LISTED_IMAGE_DIGEST
+# Migration owner: takes both grants back.
+bash scripts/run-target-database-runtime-preflight.sh --revoke-channex-self-serve-worker sha256:LISTED_IMAGE_DIGEST
+```
+
+**Adding the read.** An image that doesn't list it refuses to start while it exists
+(`channex_worker_column_privileges`), so the order matters:
+
+1. Deploy the image that lists the read. It starts with or without the grant.
+2. Wait until every running next-api task uses that image.
+3. Remove every older image from `scripts/next-api-channex-self-serve-worker-images.txt`. While self-serve
+   is on, releases and their rollback images must be on that list
+   (`assert-next-api-split-compatible-image.py`), so this blocks a rollback to an image that can't start.
+4. Run the grant mode with that image's digest, then the self-serve and batch preflights.
+
+**Rolling back to an image from before the read.** Do this in order:
+
+1. Set `channex_self_serve = false`, empty the pilot list, and apply. The serving image requires the
+   insert while self-serve is on, so don't revoke first.
+2. Run `--revoke-channex-self-serve-worker` with the **serving** image's digest. An older image doesn't
+   know the read and can't take it back.
+3. Run `--preflight-channex-claimed-worker` with the **rollback** image's digest. It runs that image's own
+   boundary on the database as it is now, and it must PASS. With self-serve off, the deploy guard no longer
+   checks the list, so this step is what catches a read that is still granted.
+4. Roll back.
+
+After the revoke, price syncs stop for hotels that accept bank transfer, until the grant is back.
+
 ## Booking.com and Airbnb messages in the PMS Inbox (VAY-2605)
 
 Terraform variables `channex_message_property_ids` and `channex_message_reply_property_ids` in
