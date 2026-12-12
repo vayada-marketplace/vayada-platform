@@ -132,3 +132,34 @@ variable "channex_message_reply_property_ids" {
     error_message = "channex_message_reply_property_ids must be distinct lowercase UUIDs."
   }
 }
+
+# VAY-2656 (self-serve channel manager, part 2): the account owners of the pilot hotels may connect
+# Channex themselves from the PMS (PMS_CHANNEX_SELF_SERVE=true, PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS):
+# Start creates the hotel's Channex property, its room types and rates, opens sales (no channel is
+# created, so nothing sells) and sends the year. Only with channex_claimed_scope = booking_ari, ownership
+# from claims and the connection worker, an image with app #4531 (a self-serve claim needs app
+# migration 0582's guard), and after the worker login's self-serve grant
+# (scripts/run-target-database-runtime-preflight.sh --grant-channex-self-serve-worker <digest>). The
+# pilot list names TEST ONLY hotels first; never a hotel on channex_owned_property_ids. Off (the
+# default) adds nothing to the task definition. A canary never inherits it, and a paused deploy keeps
+# it only with the shape above. Undo: set channex_self_serve = false, empty the list and apply; then
+# revoke the grant (--revoke-channex-self-serve-worker <digest>). Channex keeps what was created.
+variable "channex_self_serve" {
+  type        = bool
+  default     = false
+  description = "Whether next-api lets the pilot hotels' owners set up Channex themselves (PMS_CHANNEX_SELF_SERVE)."
+}
+
+variable "channex_self_serve_property_ids" {
+  type        = list(string)
+  default     = []
+  description = "The pilot hotels that may start the self-serve Channex set-up (PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS)."
+
+  validation {
+    condition = alltrue([
+      for id in var.channex_self_serve_property_ids :
+      can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))
+    ]) && length(distinct(var.channex_self_serve_property_ids)) == length(var.channex_self_serve_property_ids)
+    error_message = "channex_self_serve_property_ids must be distinct lowercase UUIDs."
+  }
+}

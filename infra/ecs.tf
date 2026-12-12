@@ -382,6 +382,11 @@ locals {
         # VAY-2654: ownership from claims; "list" leaves the task definition as it is.
         ], var.channex_claimed_scope == "off" || var.channex_claimed_ownership == "list" ? [] : [
         { name = "PMS_CHANNEX_OWNERSHIP", value = "claims" },
+        # VAY-2656: self-serve set-up for the pilot hotels; off leaves the task definition as it is.
+        ], !var.channex_self_serve ? [] : [
+        { name = "PMS_CHANNEX_SELF_SERVE", value = "true" },
+        ], !var.channex_self_serve || length(var.channex_self_serve_property_ids) == 0 ? [] : [
+        { name = "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS", value = join(",", var.channex_self_serve_property_ids) },
       ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
@@ -637,6 +642,30 @@ resource "aws_ecs_task_definition" "services" {
     precondition {
       condition     = each.key != "next-target-backend" || var.channex_claimed_ownership == "list" || var.channex_claimed_scope != "off"
       error_message = "VAY-2654: channex_claimed_ownership = claims requires the claimed Channex scope."
+    }
+
+    precondition {
+      condition = each.key != "next-target-backend" || !var.channex_self_serve || (
+        contains(["booking_ari"], var.channex_claimed_scope) && var.channex_claimed_ownership == "claims" &&
+        var.channex_connection_worker_enabled
+      )
+      error_message = "VAY-2656: channex_self_serve requires channex_claimed_scope = booking_ari, channex_claimed_ownership = claims and the connection worker."
+    }
+
+    precondition {
+      condition     = each.key != "next-target-backend" || var.channex_self_serve || length(var.channex_self_serve_property_ids) == 0
+      error_message = "VAY-2656: channex_self_serve_property_ids needs channex_self_serve = true."
+    }
+
+    precondition {
+      condition = each.key != "next-target-backend" || length(setintersection(
+        toset(var.channex_self_serve_property_ids),
+        toset(concat(var.channex_owned_property_ids, [
+          "17621565-40b5-4ebc-8727-3a301ac947a2", "46906724-72cb-4acf-a2eb-b740a3bdbcf7",
+          "65f6b2fc-c783-4963-9d6b-a85f82319769", "8f4c1e47-3de1-4150-8bde-ad031a013842",
+        ]))
+      )) == 0
+      error_message = "VAY-2656: a self-serve pilot hotel is never on channex_owned_property_ids or a reserved staging/test property."
     }
 
     precondition {

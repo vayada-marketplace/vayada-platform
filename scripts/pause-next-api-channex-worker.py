@@ -30,6 +30,12 @@ listed, no OTA messages): the app refuses either list without the claimed scope.
 
 VAY-2654: ownership from claims (PMS_CHANNEX_OWNERSHIP=claims) is kept only next to a kept claimed booking
 shape, declared exactly once. Otherwise it is dropped and next-api owns exactly the owned list.
+
+VAY-2656: self-serve set-up (PMS_CHANNEX_SELF_SERVE=true, with its pilot list
+PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS) is kept only next to a kept booking_ari pair, kept ownership from
+claims and the connection scope, each declared exactly once, the pilot list naming distinct unreserved
+hotels that the owned list doesn't. Otherwise both are dropped (off): the app refuses either without
+that shape, so a deploy that drops it would otherwise stop next-api from starting.
 """
 import json
 import os
@@ -57,14 +63,38 @@ BATCH_IDS = "PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS"
 MESSAGE_IDS = "PMS_CHANNEX_MESSAGE_PROPERTY_IDS"
 MESSAGE_REPLY_IDS = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"
 OWNERSHIP_ENV = {"PMS_CHANNEX_OWNERSHIP": "claims"}
+SELF_SERVE_ENV = {"PMS_CHANNEX_SELF_SERVE": "true"}
+SELF_SERVE_IDS = "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS"
 MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV, BATCH_IDS,
-               MESSAGE_IDS, MESSAGE_REPLY_IDS, *OWNERSHIP_ENV}
+               MESSAGE_IDS, MESSAGE_REPLY_IDS, *OWNERSHIP_ENV, *SELF_SERVE_ENV, SELF_SERVE_IDS}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Staging and test properties in the production database (app migration 0432).
 RESERVED_PROPERTY_IDS = {
     "17621565-40b5-4ebc-8727-3a301ac947a2", "46906724-72cb-4acf-a2eb-b740a3bdbcf7",
     "65f6b2fc-c783-4963-9d6b-a85f82319769", "8f4c1e47-3de1-4150-8bde-ad031a013842",
 }
+
+
+def self_serve_settings(container, booking, ari, ownership, connection):
+    """Self-serve set-up with its pilot list when declared exactly next to a kept booking_ari pair, kept
+    ownership from claims and the connection scope, the list (if any) naming distinct unreserved hotels
+    the owned list doesn't, else {} (both dropped, so off)."""
+    seen = environment_values(container)
+    if not (ari and ownership and connection) or any(
+            seen.get(key) != {value} for key, value in SELF_SERVE_ENV.items()):
+        return {}
+    values = seen.get(SELF_SERVE_IDS, set())
+    if len(values) > 1:
+        return {}
+    if not values:
+        return dict(SELF_SERVE_ENV)
+    [value] = values
+    pilot = value.split(",")
+    owned = booking[OWNED_IDS].split(",") if booking.get(OWNED_IDS) else []
+    if (not re.fullmatch(rf"{UUID}(?:,{UUID})*", value) or len(set(pilot)) != len(pilot)
+            or set(pilot) & set(owned) or RESERVED_PROPERTY_IDS.intersection(pilot)):
+        return {}
+    return {**SELF_SERVE_ENV, SELF_SERVE_IDS: value}
 
 
 def connection_scope_declared(container):
@@ -177,10 +207,13 @@ def pause_worker(task):
         raise ValueError("Worker pause configuration cannot be overridden by a secret")
     booking = claimed_booking_settings(container)
     ari = claimed_ari_settings(container, booking)
-    settings = {**PAUSED_ENV, **(CONNECTION_ENV if connection_scope_declared(container) else {}),
+    connection = connection_scope_declared(container)
+    ownership = ownership_settings(container, booking)
+    settings = {**PAUSED_ENV, **(CONNECTION_ENV if connection else {}),
                 **booking, **ari, **offer_ari_delivery_settings(container, ari),
                 **availability_batch_settings(container, booking, ari),
-                **message_settings(container, booking), **ownership_settings(container, booking)}
+                **message_settings(container, booking), **ownership,
+                **self_serve_settings(container, booking, ari, ownership, connection)}
     container["environment"] = [e for e in container.get("environment", []) if e["name"] not in MANAGED_ENV]
     container["environment"].extend({"name": key, "value": value} for key, value in settings.items())
     return task

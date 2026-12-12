@@ -185,6 +185,17 @@ class DeploymentGuards(unittest.TestCase):
         self.assertEqual(sorted(x["name"] for x in container["secrets"]), ["CHANNEX_API_KEY", "GOOGLE_PLACES_SERVER_API_KEY"])
         self.assertEqual(next(x for x in container["secrets"] if x["name"] == "CHANNEX_API_KEY")["valueFrom"], api["CHANNEX_SECRET"])
 
+    def test_self_serve_never_reaches_a_canary(self):
+        # VAY-2656: a canary never runs the self-serve Channex set-up.
+        source = self.claimed_production_source()
+        source["environment"] += [{"name": "PMS_CHANNEX_SELF_SERVE", "value": "true"},
+                                  {"name": "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS", "value": "2656aaaa-0000-4000-8000-000000000001"}]
+        for extra in ([], ["--channex-staging"], ["--channex-staging-booking"]):
+            with self.subTest(options=extra):
+                container = self.deploy_until_register(extra, json.loads(json.dumps(source)))[-1][1]
+                names = {e["name"] for e in container["environment"] + container["secrets"]}
+                self.assertFalse({"PMS_CHANNEX_SELF_SERVE", "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS"} & names)
+
     def test_claims_ownership_never_reaches_a_canary(self):
         # VAY-2654: a canary shares the production database, so it never owns hotels from claims.
         source = self.claimed_production_source()
