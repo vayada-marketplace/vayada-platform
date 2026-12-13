@@ -7,3 +7,4 @@
 # Before a new self-serve grant, remove every image that doesn't list it: it would refuse to start
 # (docs/channex-management-worker-database.md, "Self-serve set-up").
 951903dad06720c40019aa7e0d74609a8fef9460 sha256:6c2395260932a7d052c82e8c7fc2465fdef657fce4db79a5d15c9138f48c9be0
+5cbe0b19dd255ea0e954ba7f099e426eb5120a41 sha256:b99dfff33b9849db90459bdb887266a1f1634c1c04b6d03191435f3abd8d3b58
