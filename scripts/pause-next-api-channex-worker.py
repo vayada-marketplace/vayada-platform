@@ -37,8 +37,8 @@ claims and the connection scope, each declared exactly once, the pilot list nami
 hotels that the owned list doesn't. Otherwise both are dropped (off): the app refuses either without
 that shape, so a deploy that drops it would otherwise stop next-api from starting.
 
-VAY-2679: next to kept self-serve, a PMS_CHANNEX_SELF_SERVE_BATCH that isn't exactly "true" is kept as
-"false" (one night per Channex request), so a deploy never turns batches back on by itself.
+VAY-2679: a PMS_CHANNEX_SELF_SERVE_BATCH that isn't exactly "true" is always kept as "false" (one night
+per Channex request, harmless without self-serve hotels), so a deploy never turns batches back on.
 """
 import json
 import os
@@ -88,19 +88,18 @@ def self_serve_settings(container, booking, ari, ownership, connection):
     if not (ari and ownership and connection) or any(
             seen.get(key) != {value} for key, value in SELF_SERVE_ENV.items()):
         return {}
-    kept = {**SELF_SERVE_ENV, **({} if seen.get(SELF_SERVE_BATCH, {"true"}) == {"true"} else {SELF_SERVE_BATCH: "false"})}
     values = seen.get(SELF_SERVE_IDS, set())
     if len(values) > 1:
         return {}
     if not values:
-        return kept
+        return dict(SELF_SERVE_ENV)
     [value] = values
     pilot = value.split(",")
     owned = booking[OWNED_IDS].split(",") if booking.get(OWNED_IDS) else []
     if (not re.fullmatch(rf"{UUID}(?:,{UUID})*", value) or len(set(pilot)) != len(pilot)
             or set(pilot) & set(owned) or RESERVED_PROPERTY_IDS.intersection(pilot)):
         return {}
-    return {**kept, SELF_SERVE_IDS: value}
+    return {**SELF_SERVE_ENV, SELF_SERVE_IDS: value}
 
 
 def connection_scope_declared(container):
@@ -220,6 +219,8 @@ def pause_worker(task):
                 **availability_batch_settings(container, booking, ari),
                 **message_settings(container, booking), **ownership,
                 **self_serve_settings(container, booking, ari, ownership, connection)}
+    if environment_values(container).get(SELF_SERVE_BATCH, {"true"}) != {"true"}:
+        settings[SELF_SERVE_BATCH] = "false"
     container["environment"] = [e for e in container.get("environment", []) if e["name"] not in MANAGED_ENV]
     container["environment"].extend({"name": key, "value": value} for key, value in settings.items())
     return task

@@ -290,7 +290,9 @@ optional (`optionalChannexAvailabilityBatchRelations`). Migration 0561 (#4334)
 gives them the worker's row security, and makes a single-night send wait while
 a batch of the same hotel is open. The image starts with or without the batch
 grants while `PMS_CHANNEX_AVAILABILITY_BATCH_PROPERTY_IDS` is empty. Once that
-list names a hotel, its boundary requires the grants (`availabilityBatch`).
+list names a hotel, its boundary requires the grants (`availabilityBatch`). From app VAY-2679 on it also
+requires them while self-serve hotels batch: ownership from claims and `PMS_CHANNEX_SELF_SERVE_BATCH` not
+`false` (the default).
 The grants come only from this mode. The connection, claimed and delivery
 grants leave the four tables out, so re-running them on a batch-capable image
 never widens the worker to these tables.
@@ -312,7 +314,9 @@ bash scripts/run-target-database-runtime-preflight.sh --grant-channex-batch-work
 # Worker login, read-only: the same boundary.
 bash scripts/run-target-database-runtime-preflight.sh --preflight-channex-batch-worker sha256:LISTED_IMAGE_DIGEST
 # Migration owner, the database-side kill switch: REVOKE ALL on the four
-# relations, then the claimed boundary without the batch option.
+# relations, then the claimed boundary without the batch option. First set
+# channex_self_serve_batch = false, empty channex_availability_batch_property_ids
+# and apply; otherwise the next start of next-api's worker refuses (grant_missing).
 bash scripts/run-target-database-runtime-preflight.sh --revoke-channex-batch-worker sha256:LISTED_IMAGE_DIGEST
 ```
 

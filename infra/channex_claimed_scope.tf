@@ -151,7 +151,8 @@ variable "channex_self_serve" {
 }
 
 # VAY-2679: self-serve hotels send to Channex in batches; false goes back to one night per request
-# (PMS_CHANNEX_SELF_SERVE_BATCH=false) without an app release. True, the app's own default, adds nothing
+# (PMS_CHANNEX_SELF_SERVE_BATCH=false) without an app release. It doesn't follow channex_self_serve: with
+# that off, connected hotels keep syncing in batches. True, the app's own default, adds nothing
 # to the task definition. Owned hotels don't read it.
 variable "channex_self_serve_batch" {
   type        = bool

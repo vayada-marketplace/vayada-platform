@@ -388,7 +388,7 @@ locals {
         ], !var.channex_self_serve || length(var.channex_self_serve_property_ids) == 0 ? [] : [
         { name = "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS", value = join(",", var.channex_self_serve_property_ids) },
         # VAY-2679: only when switched off; on is the app's default and leaves the task definition as it is.
-        ], !var.channex_self_serve || var.channex_self_serve_batch ? [] : [
+        ], var.channex_self_serve_batch ? [] : [
         { name = "PMS_CHANNEX_SELF_SERVE_BATCH", value = "false" },
       ])
       secrets = concat([
