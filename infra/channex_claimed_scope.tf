@@ -160,6 +160,21 @@ variable "channex_self_serve_batch" {
   description = "Whether self-serve hotels send to Channex in batches (PMS_CHANNEX_SELF_SERVE_BATCH=false when off)."
 }
 
+# VAY-2684: which hotels' free rooms go to Channex before anything of a new rate
+# (PMS_CHANNEX_FREE_ROOMS_FIRST). self_serve, the app's own default, adds nothing to the task definition;
+# all adds the hotels on channex_owned_property_ids (Tiga, Aether), which needs its own yes; off keeps the
+# old order for every hotel.
+variable "channex_free_rooms_first" {
+  type        = string
+  default     = "self_serve"
+  description = "Hotels whose free rooms go to Channex before a new rate (PMS_CHANNEX_FREE_ROOMS_FIRST): self_serve, all or off."
+
+  validation {
+    condition     = contains(["self_serve", "all", "off"], var.channex_free_rooms_first)
+    error_message = "channex_free_rooms_first must be self_serve, all or off."
+  }
+}
+
 variable "channex_self_serve_property_ids" {
   type        = list(string)
   default     = []

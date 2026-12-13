@@ -390,6 +390,9 @@ locals {
         # VAY-2679: only when switched off; on is the app's default and leaves the task definition as it is.
         ], var.channex_self_serve_batch ? [] : [
         { name = "PMS_CHANNEX_SELF_SERVE_BATCH", value = "false" },
+        # VAY-2684: only when it isn't the app's default, so the default leaves the task definition as it is.
+        ], var.channex_free_rooms_first == "self_serve" ? [] : [
+        { name = "PMS_CHANNEX_FREE_ROOMS_FIRST", value = var.channex_free_rooms_first },
       ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
