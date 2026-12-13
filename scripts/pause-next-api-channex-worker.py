@@ -36,6 +36,9 @@ PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS) is kept only next to a kept booking_ari pai
 claims and the connection scope, each declared exactly once, the pilot list naming distinct unreserved
 hotels that the owned list doesn't. Otherwise both are dropped (off): the app refuses either without
 that shape, so a deploy that drops it would otherwise stop next-api from starting.
+
+VAY-2679: next to kept self-serve, a PMS_CHANNEX_SELF_SERVE_BATCH that isn't exactly "true" is kept as
+"false" (one night per Channex request), so a deploy never turns batches back on by itself.
 """
 import json
 import os
@@ -65,8 +68,10 @@ MESSAGE_REPLY_IDS = "PMS_CHANNEX_MESSAGE_REPLY_PROPERTY_IDS"
 OWNERSHIP_ENV = {"PMS_CHANNEX_OWNERSHIP": "claims"}
 SELF_SERVE_ENV = {"PMS_CHANNEX_SELF_SERVE": "true"}
 SELF_SERVE_IDS = "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS"
+SELF_SERVE_BATCH = "PMS_CHANNEX_SELF_SERVE_BATCH"
 MANAGED_ENV = {*PAUSED_ENV, *CLAIMED_BOOKING_ENV, OWNED_IDS, *OFFER_ARI_DELIVERY_ENV, BATCH_IDS,
-               MESSAGE_IDS, MESSAGE_REPLY_IDS, *OWNERSHIP_ENV, *SELF_SERVE_ENV, SELF_SERVE_IDS}
+               MESSAGE_IDS, MESSAGE_REPLY_IDS, *OWNERSHIP_ENV, *SELF_SERVE_ENV, SELF_SERVE_IDS,
+               SELF_SERVE_BATCH}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Staging and test properties in the production database (app migration 0432).
 RESERVED_PROPERTY_IDS = {
@@ -83,18 +88,19 @@ def self_serve_settings(container, booking, ari, ownership, connection):
     if not (ari and ownership and connection) or any(
             seen.get(key) != {value} for key, value in SELF_SERVE_ENV.items()):
         return {}
+    kept = {**SELF_SERVE_ENV, **({} if seen.get(SELF_SERVE_BATCH, {"true"}) == {"true"} else {SELF_SERVE_BATCH: "false"})}
     values = seen.get(SELF_SERVE_IDS, set())
     if len(values) > 1:
         return {}
     if not values:
-        return dict(SELF_SERVE_ENV)
+        return kept
     [value] = values
     pilot = value.split(",")
     owned = booking[OWNED_IDS].split(",") if booking.get(OWNED_IDS) else []
     if (not re.fullmatch(rf"{UUID}(?:,{UUID})*", value) or len(set(pilot)) != len(pilot)
             or set(pilot) & set(owned) or RESERVED_PROPERTY_IDS.intersection(pilot)):
         return {}
-    return {**SELF_SERVE_ENV, SELF_SERVE_IDS: value}
+    return {**kept, SELF_SERVE_IDS: value}
 
 
 def connection_scope_declared(container):
