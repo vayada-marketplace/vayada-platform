@@ -150,6 +150,15 @@ variable "channex_self_serve" {
   description = "Whether next-api lets the pilot hotels' owners set up Channex themselves (PMS_CHANNEX_SELF_SERVE)."
 }
 
+# VAY-2679: self-serve hotels send to Channex in batches; false goes back to one night per request
+# (PMS_CHANNEX_SELF_SERVE_BATCH=false) without an app release. True, the app's own default, adds nothing
+# to the task definition. Owned hotels don't read it.
+variable "channex_self_serve_batch" {
+  type        = bool
+  default     = true
+  description = "Whether self-serve hotels send to Channex in batches (PMS_CHANNEX_SELF_SERVE_BATCH=false when off)."
+}
+
 variable "channex_self_serve_property_ids" {
   type        = list(string)
   default     = []
