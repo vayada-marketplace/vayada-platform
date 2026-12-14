@@ -65,6 +65,7 @@ resource "aws_cloudwatch_metric_alarm" "database_free_storage" {
   period      = 300
 
   # RDS adds storage by itself at 10% free (2 GiB of 20), so this comes first.
+  # Once the disk has grown, raise this above 10% of the new size.
   evaluation_periods  = 2
   comparison_operator = "LessThanThreshold"
   threshold           = 4 * 1024 * 1024 * 1024
