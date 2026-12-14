@@ -1,0 +1,41 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListAlarmsForTerraformRefresh",
+      "Effect": "Allow",
+      "Action": "cloudwatch:DescribeAlarms",
+      "Resource": "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:*"
+    },
+    {
+      "Sid": "ManageDatabaseAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:vayada-database-connections",
+        "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:vayada-database-cpu",
+        "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:vayada-database-free-storage"
+      ]
+    },
+    {
+      "Sid": "ManageProductionAlarmTopic",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:ListTagsForResource",
+        "sns:TagResource",
+        "sns:UntagResource"
+      ],
+      "Resource": "arn:aws:sns:eu-west-1:269416271598:vayada-production-alarms"
+    }
+  ]
+}

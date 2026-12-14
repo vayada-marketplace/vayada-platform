@@ -539,6 +539,81 @@ read-only through the execution role. If either URL points at production, it
 must use explicitly approved read-only credentials and is the only approved
 production data dependency.
 
+### Database alarms
+
+Three CloudWatch alarms watch the production database `vayada-database`
+(`infra/database_alarms.tf`, VAY-2688). Each one emails when it fires and again
+when it clears, through the SNS topic `vayada-production-alarms`. If the database
+stops reporting numbers, for example during a restart, no alarm email is sent;
+an "OK" email can follow once the numbers are back.
+
+| Alarm | Fires at | What it means |
+| --- | --- | --- |
+| `vayada-database-connections` | 120 or more in 2 of 3 minutes | Our apps can use 182. Above that, new requests fail with `remaining connection slots are reserved`. |
+| `vayada-database-cpu` | 80% or more on average for 15 minutes | Every query gets slower. |
+| `vayada-database-free-storage` | less than 4 GiB for 10 minutes | Something is filling the disk. RDS adds storage by itself at 10% free (2 GiB of today's 20), up to 1,000 GB, and that costs more every month. |
+
+#### What to do when one fires
+
+Start in the CloudWatch console: Database Insights, then `vayada-database`. It
+shows the busiest queries, users and waits of the last 7 days.
+
+- **Connections**
+  1. Check whether an API rollout is running. The old and the new
+     `vayada-next-api-service` task then hold connections side by side. If the
+     new task isn't healthy, roll back.
+  2. Look for lock waits in Database Insights and for
+     `PostgreSQL runtime pool is saturated` in `/ecs/vayada-next-api`. Many
+     requests waiting for one lock is a likely cause. Our Database Insights mode
+     (standard) doesn't show who holds the lock; `pg_blocking_pids(pid)` on the
+     waiting rows of `pg_stat_activity` does.
+  3. If connections keep rising towards 182, restart the service that holds
+     most of them. That frees them at once, but cuts off its running requests.
+- **CPU**: find the top query in Database Insights and the job or release
+  that started it. The highest 5-minute average in the 62 days before this alarm
+  was 66% (19 November 2026).
+- **Free storage**: compare the RDS metrics `TransactionLogsDiskUsage` and
+  `ReplicationSlotDiskUsage` with the size of the largest tables. A replication
+  slot that nobody reads keeps its logs until the disk is full. An "OK" email
+  may only mean that RDS added storage. If it did, raise the alarm's threshold
+  above 10% of the new size, or RDS grows the disk again before the alarm fires.
+
+#### Recipient
+
+The recipient is subscribed by hand, because this repository is public.
+Terraform doesn't manage the subscription. To add one:
+
+```bash
+aws sns subscribe --region eu-west-1 --protocol email \
+  --topic-arn arn:aws:sns:eu-west-1:269416271598:vayada-production-alarms \
+  --notification-endpoint <address>
+```
+
+AWS then emails a confirmation link. Nothing arrives until it is clicked.
+
+To test the path, force one alarm on. It clears by itself within a few minutes:
+
+```bash
+aws cloudwatch set-alarm-state --region eu-west-1 \
+  --alarm-name vayada-database-connections \
+  --state-value ALARM --state-reason "Test"
+```
+
+#### Rights
+
+The deploy and plan roles can't give themselves rights, so an administrator adds
+these before the first apply:
+
+- `vayada-github-actions-platform-deploy`: the managed policy
+  `vayada-platform-database-alarms`, from
+  `docs/database-alarms-deploy-policy.json`. It is a managed policy because the
+  role's inline policies have almost reached IAM's 10,240-character limit.
+- `vayada-github-actions-platform-plan`: the inline policy
+  `platform-database-alarms-read`, from `docs/database-alarms-plan-policy.json`.
+
+Both name these three alarms and this topic. A new alarm needs its name added to
+both first, or the apply fails with a 403.
+
 ### Applying infrastructure changes
 
 ```bash
