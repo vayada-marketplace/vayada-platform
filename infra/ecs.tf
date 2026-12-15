@@ -693,6 +693,11 @@ resource "aws_ecs_task_definition" "services" {
     }
 
     precondition {
+      condition     = each.key != "next-target-backend" || length(setsubtract(toset(var.concierge_ai_sorting_property_ids), toset(var.concierge_property_ids))) == 0
+      error_message = "VAY-2695: Concierge's AI sorting lists only Concierge hotels (concierge_property_ids)."
+    }
+
+    precondition {
       condition = each.key != "next-target-backend" || (
         (length(var.channex_message_property_ids) == 0 || var.channex_claimed_scope != "off") &&
         length(setsubtract(toset(var.channex_message_property_ids), toset(var.channex_owned_property_ids))) == 0 &&
