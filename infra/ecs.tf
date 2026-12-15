@@ -397,6 +397,9 @@ locals {
         # VAY-2684: only when it isn't the app's default, so the default leaves the task definition as it is.
         ], var.channex_free_rooms_first == "self_serve" ? [] : [
         { name = "PMS_CHANNEX_FREE_ROOMS_FIRST", value = var.channex_free_rooms_first },
+        # VAY-2675: only when switched on, so the default (off) leaves the task definition as it is.
+        ], var.channex_offer_auto_update == "off" ? [] : [
+        { name = "PMS_CHANNEX_OFFER_AUTO_UPDATE", value = var.channex_offer_auto_update },
       ])
       secrets = concat([
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
