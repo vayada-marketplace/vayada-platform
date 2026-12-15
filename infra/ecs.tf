@@ -257,18 +257,9 @@ locals {
         # VAY-2286: the vayada.com contact form posts to POST /api/contact; only that route
         # answers this origin (no credentials, not in AUTH_ALLOWED_ORIGINS).
         { name = "CONTACT_INTAKE_ALLOWED_ORIGINS", value = "https://vayada.com" },
-        # VAY-2286: each contact-form message is emailed here (Reply-To: the visitor), through the
-        # booking email provider (RESEND_API_KEY / BOOKING_EMAIL_FROM below). Not a secret.
-        { name = "CONTACT_NOTIFICATION_RECIPIENT", value = "t.schreyer@vayada.com" },
-        # VAY-2205: the daily card check (pricing-v2 card payments and refunds against Stripe) emails
-        # its differences here, at most once a day. The VAY-2088 stale-prices alert uses the same
-        # address. Sent through the booking email provider (RESEND_API_KEY / BOOKING_EMAIL_FROM). Not a secret.
-        { name = "PRICING_PUBLICATION_FRESHNESS_ALERT_EMAIL", value = "t.schreyer@vayada.com" },
-        # VAY-2504: one email a month when vayada's total AI spend for the month passes
-        # AI_SPEND_ALERT_USD ($50 to begin with, Flamur's decision on 2026-11-22). Sent through the
-        # booking email provider (RESEND_API_KEY / BOOKING_EMAIL_FROM). Not a secret.
-        # AI_DEFAULT_MONTHLY_BUDGET_USD stays unset: a hotel gets no AI until staff set its budget.
-        { name = "AI_SPEND_ALERT_EMAIL", value = "f.maliqi@vayada.com" },
+        # VAY-2504: AI_SPEND_ALERT_USD ($50 to begin with, Flamur's decision on 2026-11-22); the address
+        # is in the secrets below (VAY-2693). AI_DEFAULT_MONTHLY_BUDGET_USD stays unset: a hotel gets no
+        # AI until staff set its budget.
         { name = "AI_SPEND_ALERT_USD", value = "50" },
         { name = "PMS_OPERATIONS_ALLOWED_ORIGINS", value = local.next_frontend_allowed_origins },
         { name = "PUBLIC_HOTEL_PROFILE_SOURCE", value = "active_publication" },
@@ -402,6 +393,15 @@ locals {
         { name = "PMS_CHANNEX_OFFER_AUTO_UPDATE", value = var.channex_offer_auto_update },
       ])
       secrets = concat([
+        # VAY-2693: staff addresses, kept out of this public repo. Put into SSM outside Terraform (the
+        # values in git history before this stay there). Emailed through the booking email provider
+        # (RESEND_API_KEY / BOOKING_EMAIL_FROM):
+        # - each contact-form message, Reply-To the visitor (VAY-2286);
+        # - the daily card check's differences and the stale-prices alert (VAY-2205, VAY-2088);
+        # - once a month, vayada's AI spend passing AI_SPEND_ALERT_USD (VAY-2504).
+        { name = "CONTACT_NOTIFICATION_RECIPIENT", valueFrom = "/vayada/prod/contact-notification-recipient" },
+        { name = "PRICING_PUBLICATION_FRESHNESS_ALERT_EMAIL", valueFrom = "/vayada/prod/pricing-publication-freshness-alert-email" },
+        { name = "AI_SPEND_ALERT_EMAIL", valueFrom = "/vayada/prod/ai-spend-alert-email" },
         { name = "TARGET_DATABASE_URL", valueFrom = "/vayada/prod/target-database-runtime-url" },
         { name = "TARGET_DATABASE_MIGRATION_URL", valueFrom = "/vayada/prod/target-database-url" },
         { name = "CHANNEX_API_KEY", valueFrom = "/vayada/prod/channex-api-key" },
