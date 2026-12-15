@@ -175,6 +175,21 @@ variable "channex_free_rooms_first" {
   }
 }
 
+# VAY-2675: which hotels' live rates get a changed meal plan in place on Channex, on the same rate
+# (PMS_CHANNEX_OFFER_AUTO_UPDATE). off, the app's own default, adds nothing to the task definition;
+# self_serve covers the hotels that connected themselves (the pilot); all also covers the hotels on
+# channex_owned_property_ids (Tiga, Aether), which needs its own yes.
+variable "channex_offer_auto_update" {
+  type        = string
+  default     = "off"
+  description = "Hotels whose live rates get changed meals in place on Channex (PMS_CHANNEX_OFFER_AUTO_UPDATE): off, self_serve or all."
+
+  validation {
+    condition     = contains(["off", "self_serve", "all"], var.channex_offer_auto_update)
+    error_message = "channex_offer_auto_update must be off, self_serve or all."
+  }
+}
+
 variable "channex_self_serve_property_ids" {
   type        = list(string)
   default     = []
