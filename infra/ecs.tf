@@ -313,6 +313,10 @@ locals {
         # PMS, unanswered requests expire; a card request is authorised and captured on accept.
         # Removing this line stops new requests only; pending ones can still be answered or expire.
         { name = "REPLACEMENT_PRICING_REQUEST_ACCEPTANCE_ENABLED", value = "true" },
+        # VAY-2680: the guest's "Booking confirmed" email in the language of the booking page they booked
+        # on (saved with each booking since 2026-12-14). On since Flamur's yes (decision 302); removing
+        # this line sends every guest the English email again.
+        { name = "GUEST_EMAIL_LANGUAGES_ENABLED", value = "true" },
         # VAY-2442: vayada Payment, guest card payments on Vayada's own Stripe account, paid out to the
         # hotel's bank. On since Flamur's go on 2026-11-03, only for var.vayada_payment_property_ids
         # (infra/vayada_payment.tf). Hotels on var.vayada_payment_live_property_ids take real money
