@@ -241,9 +241,13 @@ class ContractTests(unittest.TestCase):
                     output_dir=directory, dispatch_json=None, operation="verify",
                     manifest_sha256="0" * 64 if bad_hash else release.sha256_file(self.manifest_path),
                     published_record_sha256=release.sha256_file(self.record_path))
+                # The fixture's artifact expired on 2026-12-16: check it at the time the other tests use.
+                validate = release.validate_publication
                 with mock.patch.dict(release.os.environ, {"COORDINATED_RELEASE_READ_TOKEN": "test-token"}), \
                      mock.patch.object(release, "GitHub", return_value=github), \
-                     mock.patch.object(release, "Aws", return_value=aws):
+                     mock.patch.object(release, "Aws", return_value=aws), \
+                     mock.patch.object(release, "validate_publication",
+                         side_effect=lambda **kwargs: validate(**kwargs, now=dt.datetime(2026, 9, 18, tzinfo=dt.timezone.utc))):
                     if bad_hash or order == "diverged":
                         with self.assertRaises(release.ReleaseError):
                             release.prepare_release(args)
