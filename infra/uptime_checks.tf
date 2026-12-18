@@ -6,7 +6,8 @@
 #
 # Route 53 reports health check numbers only in us-east-1, and an alarm can
 # only send to a topic in its own region, so the alarms and their topic live
-# there. About $8.75 a month (four HTTPS checks on AWS, one on Cloudflare).
+# there. About $7 a month (four HTTPS checks on the load balancer, one on
+# Cloudflare); at most about $14 if AWS bills the load balancer as non-AWS.
 
 locals {
   uptime_checks = {
@@ -45,7 +46,7 @@ resource "aws_cloudwatch_metric_alarm" "uptime" {
   provider = aws.us_east_1
 
   alarm_name        = "vayada-uptime-${each.key}"
-  alarm_description = "${each.value.what} (https://${each.value.host}${each.value.path}) doesn't answer for most Route 53 checkers. ${local.uptime_steps}"
+  alarm_description = "${each.value.what} (https://${each.value.host}${each.value.path}) doesn't answer for nearly all Route 53 checkers. ${local.uptime_steps}"
 
   namespace   = "AWS/Route53"
   metric_name = "HealthCheckStatus"

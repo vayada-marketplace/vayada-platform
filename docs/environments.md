@@ -619,8 +619,9 @@ both first, or the apply fails with a 403.
 Route 53 checks five addresses over HTTPS every 30 seconds, from several
 regions (`infra/uptime_checks.tf`, VAY-2717). A check fails when 3 requests in
 a row get no 2xx or 3xx answer within a few seconds. Each check has a
-CloudWatch alarm in `us-east-1`. The alarm emails when most checkers have seen
-the address fail for 2 minutes, and again when it answers again, through the
+CloudWatch alarm in `us-east-1`. The alarm emails when nearly all checkers
+(more than 82%) have seen the address fail for 2 minutes, and again when it
+answers again, through the
 SNS topic `vayada-production-alarms` in `us-east-1`. Route 53 reports its
 numbers only in `us-east-1`, and an alarm can only send to a topic in its own
 region, so this topic is separate from the database alarms' topic in
@@ -634,11 +635,17 @@ region, so this topic is separate from the database alarms' topic in
 | `vayada-uptime-sign-in` | `https://next-booking-admin.vayada.com/login` |
 | `vayada-uptime-booking-pages` | `https://next-booking.vayada.com/` |
 
-The cost is about $8.75 a month: four HTTPS checks on AWS at about $1.50 each,
-and one on Cloudflare at about $2.75. The alarms stay in CloudWatch's free tier.
+The cost is about $7 a month: four HTTPS checks on the load balancer at $0.50
+plus $1.00 for HTTPS each (AWS endpoints), and one on Cloudflare at $0.75 plus
+$2.00. If AWS bills the load balancer's host names as non-AWS endpoints, it is
+at most about $14. Check the first Route 53 bill. The alarms stay in
+CloudWatch's free tier.
 
 These checks only see that a page answers. Whether each hotel's booking page
-shows a bookable room is a separate check (VAY-2718).
+shows a bookable room is a separate check (VAY-2718). Route 53's HTTPS checks
+don't validate certificates, so an expired certificate doesn't send an email.
+An alarm that gets numbers again after a gap can send an "OK" email without a
+"broken" one before it.
 
 #### What to do when one fires
 
@@ -650,8 +657,9 @@ shows a bookable room is a separate check (VAY-2718).
   `/ecs/vayada-next-booking-frontend`).
 - **Only the landing page**: Cloudflare or the landing page's hosting. If
   Cloudflare starts to block Route 53's checkers, the page works in a browser
-  but the check fails. Then allow the checkers' user agent
-  `Amazon-Route53-Health-Check-Service` in Cloudflare.
+  but the check fails. A WAF custom rule or Super Bot Fight Mode can skip
+  the checkers' user agent `Amazon-Route53-Health-Check-Service`. The free
+  plan's Bot Fight Mode can't be skipped: turn it off instead.
 
 #### Recipient
 
