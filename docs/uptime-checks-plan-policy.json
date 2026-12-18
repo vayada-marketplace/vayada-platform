@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListUsEast1AlarmsForTerraformRefresh",
+      "Effect": "Allow",
+      "Action": "cloudwatch:DescribeAlarms",
+      "Resource": "arn:aws:cloudwatch:us-east-1:269416271598:alarm:*"
+    },
+    {
+      "Sid": "ReadUptimeAlarmTags",
+      "Effect": "Allow",
+      "Action": "cloudwatch:ListTagsForResource",
+      "Resource": "arn:aws:cloudwatch:us-east-1:269416271598:alarm:vayada-uptime-*"
+    },
+    {
+      "Sid": "ReadUsEast1AlarmTopic",
+      "Effect": "Allow",
+      "Action": [
+        "sns:GetTopicAttributes",
+        "sns:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:sns:us-east-1:269416271598:vayada-production-alarms"
+    },
+    {
+      "Sid": "ReadUptimeHealthChecks",
+      "Effect": "Allow",
+      "Action": [
+        "route53:GetHealthCheck",
+        "route53:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:route53:::healthcheck/*"
+    }
+  ]
+}
