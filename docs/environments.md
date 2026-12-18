@@ -614,6 +614,88 @@ these before the first apply:
 Both name these three alarms and this topic. A new alarm needs its name added to
 both first, or the apply fails with a 403.
 
+### Uptime checks
+
+Route 53 checks five addresses over HTTPS every 30 seconds, from several
+regions (`infra/uptime_checks.tf`, VAY-2717). A check fails when 3 requests in
+a row get no 2xx or 3xx answer within a few seconds. Each check has a
+CloudWatch alarm in `us-east-1`. The alarm emails when nearly all checkers
+(more than 82%) have seen the address fail for 2 minutes, and again when it
+answers again, through the
+SNS topic `vayada-production-alarms` in `us-east-1`. Route 53 reports its
+numbers only in `us-east-1`, and an alarm can only send to a topic in its own
+region, so this topic is separate from the database alarms' topic in
+`eu-west-1`.
+
+| Alarm | Address |
+| --- | --- |
+| `vayada-uptime-landing` | `https://vayada.com/` (served by Cloudflare) |
+| `vayada-uptime-api` | `https://next-api.vayada.com/health` |
+| `vayada-uptime-pms` | `https://next-pms.vayada.com/` |
+| `vayada-uptime-sign-in` | `https://next-booking-admin.vayada.com/login` |
+| `vayada-uptime-booking-pages` | `https://next-booking.vayada.com/` |
+
+The cost is about $7 a month: four HTTPS checks on the load balancer at $0.50
+plus $1.00 for HTTPS each (AWS endpoints), and one on Cloudflare at $0.75 plus
+$2.00. If AWS bills the load balancer's host names as non-AWS endpoints, it is
+at most about $14. Check the first Route 53 bill. The alarms stay in
+CloudWatch's free tier.
+
+These checks only see that a page answers. Whether each hotel's booking page
+shows a bookable room is a separate check (VAY-2718). Route 53's HTTPS checks
+don't validate certificates, so an expired certificate doesn't send an email.
+An alarm that gets numbers again after a gap can send an "OK" email without a
+"broken" one before it.
+
+#### What to do when one fires
+
+- **All four AWS addresses at once**: the load balancer `vayada-backend-alb` or
+  the whole region. Check the AWS Health Dashboard and the ALB's target groups.
+- **One address**: its ECS service. Check whether a rollout is running and
+  whether its tasks are healthy, then read its log group (`/ecs/vayada-next-api`,
+  `/ecs/vayada-next-pms-frontend`, `/ecs/vayada-next-booking-admin` or
+  `/ecs/vayada-next-booking-frontend`).
+- **Only the landing page**: Cloudflare or the landing page's hosting. If
+  Cloudflare starts to block Route 53's checkers, the page works in a browser
+  but the check fails. A WAF custom rule or Super Bot Fight Mode can skip
+  the checkers' user agent `Amazon-Route53-Health-Check-Service`. The free
+  plan's Bot Fight Mode can't be skipped: turn it off instead.
+
+#### Recipient
+
+As with the database alarms, the recipient is subscribed by hand. Use the same
+address:
+
+```bash
+aws sns subscribe --region us-east-1 --protocol email \
+  --topic-arn arn:aws:sns:us-east-1:269416271598:vayada-production-alarms \
+  --notification-endpoint <address>
+```
+
+AWS then emails a confirmation link. Nothing arrives until it is clicked.
+
+To test the path, force one alarm on. It goes back to OK by itself within a
+minute or two, and that sends the second email:
+
+```bash
+aws cloudwatch set-alarm-state --region us-east-1 \
+  --alarm-name vayada-uptime-api \
+  --state-value ALARM --state-reason "Test"
+```
+
+#### Rights
+
+An administrator adds these before the first apply:
+
+- `vayada-github-actions-platform-deploy`: the managed policy
+  `vayada-platform-uptime-checks`, from `docs/uptime-checks-deploy-policy.json`.
+  The role can already create Route 53 health checks.
+- `vayada-github-actions-platform-plan`: the inline policy
+  `platform-uptime-checks-read`, from `docs/uptime-checks-plan-policy.json`.
+
+Both cover alarms named `vayada-uptime-*` and the `us-east-1` topic. A new
+check needs no new rights as long as its alarm keeps that prefix.
+
 ### Applying infrastructure changes
 
 ```bash
