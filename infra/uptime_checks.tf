@@ -15,7 +15,7 @@ locals {
     api           = { host = "next-api.vayada.com", path = "/health", what = "The API (next-api)" }
     pms           = { host = "next-pms.vayada.com", path = "/", what = "The PMS" }
     sign-in       = { host = "next-booking-admin.vayada.com", path = "/login", what = "The sign-in page" }
-    booking-pages = { host = "next-booking.vayada.com", path = "/", what = "The booking pages' host" }
+    booking-pages = { host = "next-booking.vayada.com", path = "/api/health", what = "The booking pages' host (its own health route, so the probe does no hotel lookup)" }
   }
   uptime_steps = "Steps: vayada-platform docs/environments.md, Uptime checks."
 }
