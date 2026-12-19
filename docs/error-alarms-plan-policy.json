@@ -1,0 +1,26 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListAlarmsForTerraformRefresh",
+      "Effect": "Allow",
+      "Action": "cloudwatch:DescribeAlarms",
+      "Resource": "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:*"
+    },
+    {
+      "Sid": "ReadErrorAlarmTags",
+      "Effect": "Allow",
+      "Action": "cloudwatch:ListTagsForResource",
+      "Resource": "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:vayada-errors-*"
+    },
+    {
+      "Sid": "ReadErrorMetricFilters",
+      "Effect": "Allow",
+      "Action": "logs:DescribeMetricFilters",
+      "Resource": [
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-*:*"
+      ]
+    }
+  ]
+}
