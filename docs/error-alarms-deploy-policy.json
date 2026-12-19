@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListAlarmsForTerraformRefresh",
+      "Effect": "Allow",
+      "Action": "cloudwatch:DescribeAlarms",
+      "Resource": "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:*"
+    },
+    {
+      "Sid": "ManageErrorAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource"
+      ],
+      "Resource": "arn:aws:cloudwatch:eu-west-1:269416271598:alarm:vayada-errors-*"
+    },
+    {
+      "Sid": "ManageErrorMetricFilters",
+      "Effect": "Allow",
+      "Action": [
+        "logs:PutMetricFilter",
+        "logs:DeleteMetricFilter",
+        "logs:DescribeMetricFilters"
+      ],
+      "Resource": [
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-api",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-api:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-frontend",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-frontend:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-pms-frontend",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-pms-frontend:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-admin",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-admin:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-marketplace-admin",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-marketplace-admin:*"
+      ]
+    }
+  ]
+}
