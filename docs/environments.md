@@ -633,7 +633,7 @@ region, so this topic is separate from the database alarms' topic in
 | `vayada-uptime-api` | `https://next-api.vayada.com/health` |
 | `vayada-uptime-pms` | `https://next-pms.vayada.com/` |
 | `vayada-uptime-sign-in` | `https://next-booking-admin.vayada.com/login` |
-| `vayada-uptime-booking-pages` | `https://next-booking.vayada.com/` |
+| `vayada-uptime-booking-pages` | `https://next-booking.vayada.com/api/health` |
 
 The cost is about $7 a month: four HTTPS checks on the load balancer at $0.50
 plus $1.00 for HTTPS each (AWS endpoints), and one on Cloudflare at $0.75 plus
