@@ -28,8 +28,16 @@
         "logs:DescribeMetricFilters"
       ],
       "Resource": [
-        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-*",
-        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-*:*"
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-api",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-api:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-frontend",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-frontend:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-pms-frontend",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-pms-frontend:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-admin",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-booking-admin:*",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-marketplace-admin",
+        "arn:aws:logs:eu-west-1:269416271598:log-group:/ecs/vayada-next-marketplace-admin:*"
       ]
     }
   ]

@@ -707,7 +707,7 @@ doesn't send an email.
 | Alarm | Fires at | Counts |
 | --- | --- | --- |
 | `vayada-errors-api` | 5 or more in 5 minutes | next-api log lines at level 50 or above (error, fatal) |
-| `vayada-errors-api-5xx` | 5 or more in 5 minutes | next-api answers with status 500 or above |
+| `vayada-errors-api-5xx` | 5 or more in 5 minutes | next-api answers with status 500 or above (its "request completed" lines) |
 | `vayada-errors-web` | 20 or more in 10 minutes | Next.js error lines (`⨯`) of the booking pages, PMS, booking admin and marketplace admin, together |
 
 From 15 to 18 December 2026, next-api logged 1 error and no 5xx answer in 3
@@ -727,14 +727,26 @@ the emails hold only alarm names and numbers.
   database alarms and the ECS service.
 - **`vayada-errors-web`**: read the four web log groups with the filter
   `"⨯"`. A Next.js `digest` that repeats is one error many times.
+- **The database is down**: next-api logs that at `warn` and answers 503, so
+  only `vayada-errors-api-5xx` fires (with 5 or more requests in 5 minutes),
+  usually together with the database alarms. WorkOS being down also answers
+  503.
 - If an alarm fires again and again for something harmless, raise its
   threshold here rather than ignoring the emails.
+
+Not counted: routes with `disableRequestLogging` (`apps/api/src/app.ts` in the
+app repository: the booking lookup, booking-web events, agency prices, the
+Concierge offer page, messaging threads and privacy records) write no access
+line, so their failures don't reach either API alarm.
+
+The first apply sends one "OK" email per alarm: they start without data and
+turn OK at the first evaluation.
 
 To test the path, force one alarm on. It goes back to OK at the next
 evaluation, and that sends the second email:
 
 ```bash
-aws cloudwatch set-alarm-state --region eu-west-1 \
+aws cloudwatch set-alarm-state --profile vayada --region eu-west-1 \
   --alarm-name vayada-errors-api \
   --state-value ALARM --state-reason "Test"
 ```
@@ -742,7 +754,7 @@ aws cloudwatch set-alarm-state --region eu-west-1 \
 To check that a filter still matches the apps' log lines (read-only):
 
 ```bash
-aws logs test-metric-filter --region eu-west-1 \
+aws logs test-metric-filter --profile vayada --region eu-west-1 \
   --filter-pattern '{ $.level >= 50 }' \
   --log-event-messages '{"level":50,"msg":"test"}' '{"level":30,"msg":"ok"}'
 ```
@@ -756,8 +768,8 @@ An administrator adds these before the first apply:
 - `vayada-github-actions-platform-plan`: the inline policy
   `platform-error-alarms-read`, from `docs/error-alarms-plan-policy.json`.
 
-Both cover alarms named `vayada-errors-*` and metric filters on the
-`/ecs/vayada-next-*` log groups. A new alarm needs no new rights as long as
+Both cover alarms named `vayada-errors-*` and metric filters on the five
+`/ecs/vayada-next-*` log groups, named one by one. A new alarm needs no new rights as long as
 its name keeps that prefix.
 
 ### Applying infrastructure changes

@@ -7,7 +7,8 @@
 #
 # Thresholds come from 15 to 18 Dec 2026: next-api logged 1 error and no 5xx
 # answer in 3 days; the web apps logged one burst of 12 errors in 15 seconds.
-# About $1.20 a month at most (3 custom metrics, 3 alarms).
+# About $1.20 a month at most (3 custom metrics, 3 alarms). The first apply
+# sends one "OK" email per alarm: they start without data and turn OK.
 
 locals {
   error_alarm_namespace = "Vayada/Errors"
@@ -38,7 +39,8 @@ resource "aws_cloudwatch_log_metric_filter" "api_errors" {
 resource "aws_cloudwatch_log_metric_filter" "api_5xx" {
   name           = "vayada-errors-api-5xx"
   log_group_name = aws_cloudwatch_log_group.ecs["/ecs/vayada-next-api"].name
-  pattern        = "{ $.res.statusCode >= 500 }"
+  # Only the access line: Fastify's error handler logs the same status once more for an unhandled 500.
+  pattern = "{ $.res.statusCode >= 500 && $.msg = \"request completed\" }"
 
   metric_transformation {
     name      = "Api5xx"
