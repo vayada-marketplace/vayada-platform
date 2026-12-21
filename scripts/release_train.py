@@ -68,6 +68,10 @@ LOG_PATTERNS = ('"42501"', '"permission denied"', "{ $.level >= 50 }")
 # How the summary names each pattern: the raw filter syntax ($, braces, quotes) gets mangled by
 # markdown and by shell pipelines reading the log (the re-verify of 6fbc174a8 lost its logs row).
 LOG_LABELS = {'"42501"': "42501", '"permission denied"': "permission denied", "{ $.level >= 50 }": "level >= 50"}
+# CloudWatch's "42501" term also matches it inside numbers (a responseTime of 0.4250110015273094 failed
+# the release 131 verify), so its events are counted only when 42501 stands as an SQL error code: a JSON
+# string ("code":"42501"), after SQLSTATE, or as psql prints it ("ERROR:  42501:").
+LOG_CONFIRM = {'"42501"': re.compile(r'"42501"|SQLSTATE\W{0,3}42501(?![0-9])|(?<![0-9.])42501:')}
 HEALTH_URL = "https://next-api.vayada.com/health"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -405,16 +409,19 @@ def expected_digests(plan_order: str | None, manifest: dict[str, Any], desired: 
 
 def count_log_events(pattern: str, start_ms: int, region: str) -> int | None:
     """Matching next-api log events since start_ms; None when the role may not read the logs."""
+    confirm = LOG_CONFIRM.get(pattern)
     result = subprocess.run(
         ["aws", "logs", "filter-log-events", "--log-group-name", LOG_GROUP, "--start-time", str(start_ms),
-         "--filter-pattern", pattern, "--query", "events[].eventId", "--output", "json", "--region", region],
+         "--filter-pattern", pattern, "--query", "events[].message" if confirm else "events[].eventId",
+         "--output", "json", "--region", region],
         text=True, capture_output=True, timeout=300,
     )
     if result.returncode:
         if "AccessDenied" in result.stderr:
             return None
         fail(f"filter-log-events {pattern}: {result.stderr.strip()[:300]}")
-    return len(json.loads(result.stdout or "[]") or [])
+    events = json.loads(result.stdout or "[]") or []
+    return sum(1 for message in events if confirm.search(message or "")) if confirm else len(events)
 
 
 def log_detail(counts: dict[str, int | None], start_ms: int) -> str:

@@ -448,10 +448,28 @@ class VerifyTests(unittest.TestCase):
             self.assertIsNone(train.count_log_events('"42501"', 0, "eu-west-1"))
         found = subprocess.CompletedProcess([], 0, json.dumps(["e1", "e2"]), "")
         with mock.patch.object(train.subprocess, "run", return_value=found):
-            self.assertEqual(train.count_log_events('"42501"', 0, "eu-west-1"), 2)
+            self.assertEqual(train.count_log_events('"permission denied"', 0, "eu-west-1"), 2)
         broken = subprocess.CompletedProcess([], 255, "", "Could not connect to the endpoint URL")
         with mock.patch.object(train.subprocess, "run", return_value=broken), self.assertRaises(train.TrainError):
             train.count_log_events('"42501"', 0, "eu-west-1")
+
+    def test_42501_counts_only_as_an_sql_error_code(self):
+        # The line that failed the release 131 verify (run 50779273857): 42501 inside a responseTime.
+        release_131 = ('{"level":30,"time":1797848498323,"pid":1,"hostname":"ip-172-31-18-143.eu-west-1.compute.internal",'
+                       '"reqId":"req-e23","res":{"statusCode":200},"responseTime":0.4250110015273094,"msg":"request completed"}')
+        in_numbers = [release_131, '{"level":30,"time":1797587642501,"pid":1}', '{"responseTime":8.393684000242501}',
+                      '{"responseTime":42501}', '{"id":"1425012"}', "SQLSTATE 425012"]
+        sql_errors = ['{"level":50,"err":{"code":"42501","message":"permission denied for table hotels"}}',
+                      '{"sqlState":"42501"}', "error: SQLSTATE 42501", "SQLSTATE[42501]", "ERROR:  42501: permission denied"]
+        for message in in_numbers + sql_errors:
+            with self.subTest(message=message):
+                found = subprocess.CompletedProcess([], 0, json.dumps([message]), "")
+                with mock.patch.object(train.subprocess, "run", return_value=found) as run:
+                    self.assertEqual(train.count_log_events('"42501"', 0, "eu-west-1"), int(message in sql_errors))
+                self.assertIn("events[].message", run.call_args.args[0])
+        found = subprocess.CompletedProcess([], 0, json.dumps(sql_errors + in_numbers + [None]), "")
+        with mock.patch.object(train.subprocess, "run", return_value=found):
+            self.assertEqual(train.count_log_events('"42501"', 0, "eu-west-1"), len(sql_errors))
 
     def test_reads_retry_and_then_fail_with_the_cause(self):
         calls = []
