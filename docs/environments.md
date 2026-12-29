@@ -796,7 +796,7 @@ Channex staging removes our Booking.com channels within a day:
 It writes only to `staging.channex.io`, only to the sandbox property, and after the
 create only to the channel it made. It never deletes or switches anything off. The
 key is read from SSM `/vayada/staging/next-channex-test-api-key` when it runs and
-is never logged. A run takes 1 to 2 minutes; the cost is a few cents a month.
+is never logged. A run takes 1 to 2 minutes; the cost is about $0.20 a month (two alarms).
 
 Outcomes, in its log `/aws/lambda/vayada-channex-staging-rehearsal`:
 
@@ -810,12 +810,24 @@ Outcomes, in its log `/aws/lambda/vayada-channex-staging-rehearsal`:
 
 A failed run emails through the alarm `vayada-errors-channex-staging-rehearsal`
 on the database alarms' topic, and again when it clears an hour later. A failed
-run is not repeated by itself.
+run is not repeated by itself. Any error during the rehearsal, also an answer of
+an unexpected shape, still ends with the pause. The run stops rehearsing when 7
+of its 15 minutes are left and keeps them for the pause.
+
+A second alarm, `vayada-errors-channex-staging-rehearsal-not-run`, emails when
+the function hasn't run for 7 days (a broken schedule or permission). It starts
+in alarm after the first apply: run the rehearsal once by hand right after it
+(below), and the alarm clears on the next daily evaluation.
+
+"NO FREE TEST HOTEL" sends no email. Several Mondays in a row of it means the
+rehearsal isn't testing anything: run it by hand on another day.
 
 #### What to do when it fires
 
 - Read the log of that run. The line before the error names the step and Channex's
   answer.
+- **`-not-run`**: check that the rule `vayada-channex-staging-rehearsal` is enabled
+  and targets the function, then run it by hand.
 - **MAY BE OPEN FOR SALE**: in the Channex staging dashboard, open the channel
   named in the line on the sandbox property and put "stop sell" on the channel and
   its rates, or switch it off. It is a test hotel on staging, so no real guest can
@@ -843,7 +855,7 @@ An administrator adds these before the first apply:
   `docs/channex-staging-rehearsal-plan-policy.json`.
 
 Both cover only the role, function and schedule named
-`vayada-channex-staging-rehearsal`. The alarm uses the error alarms' rights (its
+`vayada-channex-staging-rehearsal`. The alarms use the error alarms' rights (its
 name starts with `vayada-errors-`), and the log group the deploy role's existing
 log rights.
 

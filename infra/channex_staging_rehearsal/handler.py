@@ -22,6 +22,7 @@ vayada-errors-channex-staging-rehearsal emails. All four test hotels held by oth
 failure: that run logs "NO FREE TEST HOTEL" and rehearses nothing.
 """
 
+import http.client
 import json
 import os
 import time
@@ -43,7 +44,9 @@ READ_ONLY_POSTS = (
     "/api/v1/channels/mapping_details",
     "/api/v1/channels/connection_details",
 )
-CALL_LIMIT_S = 60
+CALL_LIMIT_S = 20
+# Seconds kept for the pause: the rehearsal stops and pauses when less is left before the Lambda's limit.
+PAUSE_RESERVE_S = 420
 
 
 class Stop(Exception):
@@ -66,11 +69,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class Channex:
     """Staging calls with the write guard: the sandbox property, and after the create only our channel."""
 
-    def __init__(self, key, opener=None, sleep=time.sleep):
+    def __init__(self, key, opener=None, sleep=time.sleep, seconds_left=None):
         self._key = key
         self._open = (opener or urllib.request.build_opener(_NoRedirect)).open
         self.sleep = sleep
         self.channel = None
+        # Seconds left before the Lambda's limit (none in the tests), and how many a call must leave.
+        self.seconds_left = seconds_left or (lambda: float("inf"))
+        self.reserve = PAUSE_RESERVE_S
 
     def _allowed(self, method, path, body):
         if method == "GET" or (method == "POST" and path in READ_ONLY_POSTS):
@@ -96,6 +102,8 @@ class Channex:
         bare = path.split("?")[0]
         if not self._allowed(method, bare, body):
             raise Stop(f"refused: {method} {bare} is not ours")
+        if self.seconds_left() < self.reserve:
+            raise Stop(f"out of time before {method} {bare}")
         request = urllib.request.Request(
             url,
             method=method,
@@ -117,7 +125,7 @@ class Channex:
                 except urllib.error.HTTPError as error:
                     status, raw = error.code, error.read()
                 break
-            except (TimeoutError, OSError) as error:
+            except (TimeoutError, OSError, http.client.HTTPException) as error:
                 why = type(error).__name__
                 if attempt < tries:
                     _log(f"   network retry {attempt}: {method} {bare} ({why})")
@@ -330,15 +338,16 @@ def pause(ch, hotel, picked):
         except Gone:
             _log("pause: the channel is gone, it can't sell")
             return
-        except Stop as error:
-            _log(f"pause (try {attempt}) failed: {error}")
-        ch.sleep(60)
+        except Exception as error:  # any surprise: try again, then say loudly that it may sell
+            _log(f"pause (try {attempt}) failed: {type(error).__name__}: {str(error)[:200]}")
+        if attempt < 3:
+            ch.sleep(15)
     try:
         attributes = channel(ch)
     except Gone:
         _log("pause failed, but the channel is gone: it can't sell")
         return
-    except Stop:
+    except Exception:
         attributes = None
     if attributes is not None and not attributes.get("is_active"):
         _log("pause failed, but the channel is off: it can't sell")
@@ -364,9 +373,11 @@ def run(ch):
     except Gone as error:
         _log(f"STOPPED: {error}")
         return {"outcome": "gone", "hotel": hotel, "channel": ch.channel[:8]}
-    except Stop as error:
+    except Exception as error:  # a Stop, or a Channex answer of an unexpected shape: pause all the same
         failure = error
-        _log(f"STOPPED: {error}")
+        _log(f"STOPPED: {type(error).__name__}: {str(error)[:300]}")
+    # The pause may use the time kept for it, up to the last 30 seconds.
+    ch.reserve = 30
     pause(ch, hotel, picked)
     if failure is not None:
         raise failure
@@ -381,4 +392,4 @@ def handler(event, context):
     if not parameter.startswith("/vayada/staging/"):
         raise Stop("not the staging key")
     key = boto3.client("ssm").get_parameter(Name=parameter, WithDecryption=True)["Parameter"]["Value"]
-    return run(Channex(key))
+    return run(Channex(key, seconds_left=lambda: context.get_remaining_time_in_millis() / 1000))

@@ -36,11 +36,13 @@ class Response(io.BytesIO):
 class FakeChannex:
     """Answers like Channex staging for one sandbox property; records every call."""
 
-    def __init__(self, held=(), fail=None, gone_after=None, pause_fails=0):
+    def __init__(self, held=(), fail=None, gone_after=None, pause_fails=0, empty_after=None):
         self.held = set(held)
         self.fail = fail or {}
         self.gone_after = gone_after
         self.pause_fails = pause_fails
+        self.empty_after = empty_after
+        self.empty_once = False
         self.calls = []
         self.channel = None
 
@@ -70,6 +72,11 @@ class FakeChannex:
             return Response(200, {"data": RATES})
         if key[1].startswith("/api/v1/channels/{c}") and self.channel is None:
             raise urllib.error.HTTPError(request.full_url, 404, "x", {}, io.BytesIO(b"{}"))
+        if key == ("GET", "/api/v1/channels/{c}") and self.empty_once:
+            self.empty_once = False
+            return Response(200, None)
+        if key == self.empty_after:
+            self.empty_once = True
         if key == ("GET", "/api/v1/channels/{c}"):
             return Response(200, {"data": {"attributes": copy.deepcopy(self.channel)}})
         if key == ("PUT", "/api/v1/channels/{c}"):
@@ -144,6 +151,31 @@ class Rehearsal(unittest.TestCase):
         result, _ = rehearse(fake)
         self.assertEqual(result["outcome"], "ok")
         self.assertTrue(handler.closed_everywhere(fake.channel))
+
+    def test_an_answer_of_an_unexpected_shape_still_pauses_and_raises(self):
+        # The read-back after switching on answers 200 without a body.
+        fake = FakeChannex(empty_after=("POST", "/api/v1/channels/{c}/activate"))
+        with self.assertRaises(TypeError):
+            rehearse(fake)
+        self.assertTrue(fake.channel["is_active"])
+        self.assertTrue(handler.closed_everywhere(fake.channel))
+
+    def test_out_of_time_stops_the_rehearsal_and_keeps_time_for_the_pause(self):
+        fake = FakeChannex()
+        left = iter([900] * 12 + [400] * 100)
+        ch = handler.Channex("test-key", opener=fake, sleep=lambda _s: None, seconds_left=lambda: next(left))
+        with self.assertRaises(handler.Stop) as raised:
+            handler.run(ch)
+        self.assertIn("out of time", str(raised.exception))
+        self.assertTrue(handler.closed_everywhere(fake.channel))
+
+    def test_no_time_left_for_the_pause_says_it_may_sell(self):
+        fake = FakeChannex()
+        left = iter([900] * 17 + [10] * 100)
+        ch = handler.Channex("test-key", opener=fake, sleep=lambda _s: None, seconds_left=lambda: next(left))
+        with self.assertRaises(handler.Stop) as raised:
+            handler.run(ch)
+        self.assertIn("MAY BE OPEN FOR SALE", str(raised.exception))
 
     def test_a_channel_removed_mid_run_ends_quietly(self):
         fake = FakeChannex(gone_after=("POST", "/api/v1/channels/{c}/check_readiness"))

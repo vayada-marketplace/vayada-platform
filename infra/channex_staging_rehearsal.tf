@@ -9,7 +9,7 @@
 # The staging key stays in SSM (/vayada/staging/next-channex-test-api-key, set by
 # hand, see docs/channex-staging-restrictions.md): only its ARN is here, and the
 # function reads it when it runs. A failed run emails through the database alarms'
-# topic. Cost: a few cents a month (one 1-2 minute run a week, one alarm).
+# topic. Cost: about $0.20 a month (one 1-2 minute run a week, two alarms at $0.10).
 
 locals {
   rehearsal_name          = "vayada-channex-staging-rehearsal"
@@ -21,6 +21,8 @@ data "archive_file" "channex_staging_rehearsal" {
   type        = "zip"
   source_file = "${path.module}/channex_staging_rehearsal/handler.py"
   output_path = "${path.module}/.build/channex_staging_rehearsal.zip"
+  # The same zip, and code hash, whatever the checkout's file modes.
+  output_file_mode = "0644"
 }
 
 resource "aws_iam_role" "channex_staging_rehearsal" {
@@ -33,7 +35,6 @@ resource "aws_iam_role" "channex_staging_rehearsal" {
       Effect    = "Allow"
       Principal = { Service = "lambda.amazonaws.com" }
       Action    = "sts:AssumeRole"
-      Condition = { StringEquals = { "aws:SourceAccount" = var.aws_account_id } }
     }]
   })
 }
@@ -79,7 +80,7 @@ resource "aws_lambda_function" "channex_staging_rehearsal" {
   runtime          = "python3.12"
   architectures    = ["arm64"]
   memory_size      = 128
-  # A whole run takes 1-2 minutes; a slow Channex can make one take up to about 10.
+  # A whole run takes 1-2 minutes. The handler stops rehearsing with 7 minutes left and keeps them for the pause.
   timeout = 900
 
   environment {
@@ -131,6 +132,29 @@ resource "aws_cloudwatch_metric_alarm" "channex_staging_rehearsal" {
   threshold           = 1
   # No data between the weekly runs.
   treat_missing_data = "notBreaching"
+
+  alarm_actions = [aws_sns_topic.production_alarms.arn]
+  ok_actions    = [aws_sns_topic.production_alarms.arn]
+}
+
+# The schedule, its permission or the function itself can break without a failed run: then nothing runs at all.
+# One run a week, so 7 days without one emails. After the first apply it fires until the first run: start one by
+# hand (docs/environments.md).
+resource "aws_cloudwatch_metric_alarm" "channex_staging_rehearsal_not_run" {
+  alarm_name        = "vayada-errors-channex-staging-rehearsal-not-run"
+  alarm_description = "The weekly Channex staging rehearsal hasn't run for 7 days. Check the rule ${local.rehearsal_name} and the function. ${local.rehearsal_steps}"
+
+  namespace   = "AWS/Lambda"
+  metric_name = "Invocations"
+  dimensions  = { FunctionName = aws_lambda_function.channex_staging_rehearsal.function_name }
+  statistic   = "Sum"
+  period      = 86400
+
+  evaluation_periods  = 7
+  datapoints_to_alarm = 7
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  treat_missing_data  = "breaching"
 
   alarm_actions = [aws_sns_topic.production_alarms.arn]
   ok_actions    = [aws_sns_topic.production_alarms.arn]
