@@ -190,6 +190,17 @@ variable "channex_offer_auto_update" {
   }
 }
 
+# VAY-2652: every hotel owner may connect Booking.com themselves (PMS_CHANNEX_SELF_SERVE_ALL_OWNERS=true)
+# instead of the pilot list: never the hotels on channex_owned_property_ids, the reserved test properties,
+# or a hotel with a Channex claim, connection or import the set-up didn't make (the app checks). Needs
+# channex_self_serve = true and an empty pilot list. Airbnb stays closed in the app. Undo: set it false
+# (and channex_self_serve = false for the full rollback: close sales, wait for the stop-sell, revoke).
+variable "channex_self_serve_all_owners" {
+  type        = bool
+  default     = false
+  description = "Whether every hotel owner may start the self-serve Channex set-up instead of the pilot list (PMS_CHANNEX_SELF_SERVE_ALL_OWNERS)."
+}
+
 variable "channex_self_serve_property_ids" {
   type        = list(string)
   default     = []
