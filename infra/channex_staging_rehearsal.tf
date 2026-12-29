@@ -17,14 +17,6 @@ locals {
   rehearsal_steps         = "Steps: vayada-platform docs/environments.md, Channex staging rehearsal."
 }
 
-data "archive_file" "channex_staging_rehearsal" {
-  type        = "zip"
-  source_file = "${path.module}/channex_staging_rehearsal/handler.py"
-  output_path = "${path.module}/.build/channex_staging_rehearsal.zip"
-  # The same zip, and code hash, whatever the checkout's file modes.
-  output_file_mode = "0644"
-}
-
 resource "aws_iam_role" "channex_staging_rehearsal" {
   name        = local.rehearsal_name
   description = "VAY-2712: the weekly Channex staging rehearsal Lambda. Reads only the staging Channex key."
@@ -74,8 +66,10 @@ resource "aws_lambda_function" "channex_staging_rehearsal" {
   description   = "VAY-2712: weekly Booking.com self-connect rehearsal on Channex staging (writes to staging only)."
   role          = aws_iam_role.channex_staging_rehearsal.arn
 
-  filename         = data.archive_file.channex_staging_rehearsal.output_path
-  source_code_hash = data.archive_file.channex_staging_rehearsal.output_base64sha256
+  # Built by scripts/build_channex_staging_rehearsal_zip.py (the same bytes every time) and committed: the
+  # platform pins its Terraform providers, so no archive provider.
+  filename         = "${path.module}/channex_staging_rehearsal/handler.zip"
+  source_code_hash = filebase64sha256("${path.module}/channex_staging_rehearsal/handler.zip")
   handler          = "handler.handler"
   runtime          = "python3.12"
   architectures    = ["arm64"]

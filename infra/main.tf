@@ -10,11 +10,6 @@ terraform {
       source  = "cloudflare/cloudflare"
       version = "~> 4.0"
     }
-    # VAY-2712: zips the Channex staging rehearsal Lambda (channex_staging_rehearsal.tf).
-    archive = {
-      source  = "hashicorp/archive"
-      version = "~> 2.7"
-    }
   }
 
   # After cloning this repo for the first time, run:

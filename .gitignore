@@ -17,6 +17,3 @@ infra/override.tf.json
 
 # Python
 __pycache__/
-
-# VAY-2712: the rehearsal Lambda zip, built at plan time
-infra/.build/

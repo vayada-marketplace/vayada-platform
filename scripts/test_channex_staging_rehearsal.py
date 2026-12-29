@@ -183,6 +183,15 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(result["outcome"], "gone")
 
 
+class Package(unittest.TestCase):
+    def test_the_committed_zip_is_handler_py(self):
+        sys.path.insert(0, os.path.dirname(__file__))
+        import build_channex_staging_rehearsal_zip as build
+
+        committed = (build.FOLDER / "handler.zip").read_bytes()
+        self.assertEqual(committed, build.build(), "run scripts/build_channex_staging_rehearsal_zip.py and commit")
+
+
 class Guard(unittest.TestCase):
     def setUp(self):
         self.ch = handler.Channex("test-key", opener=FakeChannex(), sleep=lambda _s: None)
