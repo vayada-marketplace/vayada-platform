@@ -251,9 +251,11 @@ def disable_claims_ownership(container):
 
 def disable_self_serve(container):
     """VAY-2656: a canary never runs the self-serve Channex set-up. Production may let pilot hotels
-    connect themselves (PMS_CHANNEX_SELF_SERVE, PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS), which needs
+    connect themselves (PMS_CHANNEX_SELF_SERVE, PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS or
+    PMS_CHANNEX_SELF_SERVE_ALL_OWNERS), which needs
     ownership from claims; dropping both turns it off."""
-    names = {"PMS_CHANNEX_SELF_SERVE", "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS"}
+    names = {"PMS_CHANNEX_SELF_SERVE", "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS",
+             "PMS_CHANNEX_SELF_SERVE_ALL_OWNERS"}
     container["environment"] = [e for e in container["environment"] if e["name"] not in names]
     container["secrets"] = [e for e in container.get("secrets", []) if e["name"] not in names]
 

@@ -189,12 +189,14 @@ class DeploymentGuards(unittest.TestCase):
         # VAY-2656: a canary never runs the self-serve Channex set-up.
         source = self.claimed_production_source()
         source["environment"] += [{"name": "PMS_CHANNEX_SELF_SERVE", "value": "true"},
-                                  {"name": "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS", "value": "2656aaaa-0000-4000-8000-000000000001"}]
+                                  {"name": "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS", "value": "2656aaaa-0000-4000-8000-000000000001"},
+                                  {"name": "PMS_CHANNEX_SELF_SERVE_ALL_OWNERS", "value": "true"}]
         for extra in ([], ["--channex-staging"], ["--channex-staging-booking"]):
             with self.subTest(options=extra):
                 container = self.deploy_until_register(extra, json.loads(json.dumps(source)))[-1][1]
                 names = {e["name"] for e in container["environment"] + container["secrets"]}
-                self.assertFalse({"PMS_CHANNEX_SELF_SERVE", "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS"} & names)
+                self.assertFalse({"PMS_CHANNEX_SELF_SERVE", "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS",
+                                  "PMS_CHANNEX_SELF_SERVE_ALL_OWNERS"} & names)
 
     def test_claims_ownership_never_reaches_a_canary(self):
         # VAY-2654: a canary shares the production database, so it never owns hotels from claims.

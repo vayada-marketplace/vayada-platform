@@ -382,6 +382,9 @@ locals {
         { name = "PMS_CHANNEX_SELF_SERVE", value = "true" },
         ], !var.channex_self_serve || length(var.channex_self_serve_property_ids) == 0 ? [] : [
         { name = "PMS_CHANNEX_SELF_SERVE_PROPERTY_IDS", value = join(",", var.channex_self_serve_property_ids) },
+        # VAY-2652: every hotel owner instead of the pilot list; off leaves the task definition as it is.
+        ], !var.channex_self_serve || !var.channex_self_serve_all_owners ? [] : [
+        { name = "PMS_CHANNEX_SELF_SERVE_ALL_OWNERS", value = "true" },
         # VAY-2679: only when switched off; on is the app's default and leaves the task definition as it is.
         ], var.channex_self_serve_batch ? [] : [
         { name = "PMS_CHANNEX_SELF_SERVE_BATCH", value = "false" },
@@ -668,6 +671,13 @@ resource "aws_ecs_task_definition" "services" {
     precondition {
       condition     = each.key != "next-target-backend" || var.channex_self_serve || length(var.channex_self_serve_property_ids) == 0
       error_message = "VAY-2656: channex_self_serve_property_ids needs channex_self_serve = true."
+    }
+
+    precondition {
+      condition = each.key != "next-target-backend" || !var.channex_self_serve_all_owners || (
+        var.channex_self_serve && length(var.channex_self_serve_property_ids) == 0
+      )
+      error_message = "VAY-2652: channex_self_serve_all_owners needs channex_self_serve = true and an empty channex_self_serve_property_ids (the app refuses both)."
     }
 
     precondition {
