@@ -772,6 +772,93 @@ Both cover alarms named `vayada-errors-*` and metric filters on the five
 `/ecs/vayada-next-*` log groups, named one by one. A new alarm needs no new rights as long as
 its name keeps that prefix.
 
+### Channex staging rehearsal
+
+Every Monday at 08:00 UTC the Lambda `vayada-channex-staging-rehearsal`
+(`infra/channex_staging_rehearsal.tf`, code in `infra/channex_staging_rehearsal/handler.py`,
+VAY-2712) rehearses the Booking.com self-connect on Channex staging. It took over
+from a laptop script on 29 December 2026; that script skipped every day the laptop slept.
+
+One run does the whole rehearsal on a channel it creates in the same run, because
+Channex staging removes our Booking.com channels within a day:
+
+1. Create a switched-off Booking.com channel on the sandbox property
+   `8f4c1e47-3de1-4150-8bde-ad031a013842` for the first free Channex test hotel
+   (5868189, 4372137, 10485037, 10484818).
+2. Load reservations while off; map two Booking.com rates on our one rate with
+   "no sales" everywhere; try a rate that takes fewer guests and a derived rate if
+   the hotel has them.
+3. Switch on with "no sales", read it back, load reservations again.
+4. Open the channel and the first rate.
+5. Always, even after a failed step: "no sales" on the channel and every mapping,
+   read back (up to 3 tries).
+
+It writes only to `staging.channex.io`, only to the sandbox property, and after the
+create only to the channel it made. It never deletes or switches anything off. The
+key is read from SSM `/vayada/staging/next-channex-test-api-key` when it runs and
+is never logged. A run takes 1 to 2 minutes; the cost is about $0.20 a month (two alarms).
+
+Outcomes, in its log `/aws/lambda/vayada-channex-staging-rehearsal`:
+
+| Last line | Meaning | Email |
+| --- | --- | --- |
+| `REHEARSAL OK` | Every step passed and the channel ends with no sales | No |
+| `NO FREE TEST HOTEL` | All four test hotels are held by other Channex accounts; nothing rehearsed | No |
+| `STOPPED: ... answers 404` | Channex staging removed the channel during the run | No |
+| `STOPPED: <step>` and an error | A step failed; the pause still ran | Yes |
+| `STAGING CHANNEL ... MAY BE OPEN FOR SALE` | The pause failed 3 times on a channel that is on and mapped | Yes |
+
+A failed run emails through the alarm `vayada-errors-channex-staging-rehearsal`
+on the database alarms' topic, and again when it clears an hour later. A failed
+run is not repeated by itself. Any error during the rehearsal, also an answer of
+an unexpected shape, still ends with the pause. The run stops rehearsing when 7
+of its 15 minutes are left and keeps them for the pause.
+
+A second alarm, `vayada-errors-channex-staging-rehearsal-not-run`, emails when
+the function hasn't run for 7 days (a broken schedule or permission). It starts
+in alarm after the first apply: run the rehearsal once by hand right after it
+(below), and the alarm clears on the next daily evaluation.
+
+"NO FREE TEST HOTEL" sends no email. Several Mondays in a row of it means the
+rehearsal isn't testing anything: run it by hand on another day.
+
+#### What to do when it fires
+
+- Read the log of that run. The line before the error names the step and Channex's
+  answer.
+- **`-not-run`**: check that the rule `vayada-channex-staging-rehearsal` is enabled
+  and targets the function, then run it by hand.
+- **MAY BE OPEN FOR SALE**: in the Channex staging dashboard, open the channel
+  named in the line on the sandbox property and put "stop sell" on the channel and
+  its rates, or switch it off. It is a test hotel on staging, so no real guest can
+  book, but the next self-serve rehearsal needs it closed.
+- A step that fails twice in a row in the same place is probably a change on
+  Channex's side that the self-serve flow (`packages/domain-pms-channex/src/selfServe.ts`
+  in the app repository) needs to handle too.
+
+To run it once by hand (it creates a new channel):
+
+```bash
+aws lambda invoke --profile vayada --region eu-west-1 \
+  --function-name vayada-channex-staging-rehearsal --invocation-type Event /dev/null
+```
+
+#### Rights
+
+An administrator adds these before the first apply:
+
+- `vayada-github-actions-platform-deploy`: the managed policy
+  `vayada-platform-channex-staging-rehearsal`, from
+  `docs/channex-staging-rehearsal-deploy-policy.json`.
+- `vayada-github-actions-platform-plan`: the inline policy
+  `platform-channex-staging-rehearsal-read`, from
+  `docs/channex-staging-rehearsal-plan-policy.json`.
+
+Both cover only the role, function and schedule named
+`vayada-channex-staging-rehearsal`. The alarms use the error alarms' rights (its
+name starts with `vayada-errors-`), and the log group the deploy role's existing
+log rights.
+
 ### Applying infrastructure changes
 
 ```bash
