@@ -1,0 +1,43 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadTheRehearsalRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:GetRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::269416271598:role/vayada-channex-staging-rehearsal"
+    },
+    {
+      "Sid": "ReadTheRehearsalFunction",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:ListVersionsByFunction",
+        "lambda:ListTags",
+        "lambda:GetPolicy",
+        "lambda:GetFunctionEventInvokeConfig",
+        "lambda:GetFunctionConcurrency",
+        "lambda:GetFunctionRecursionConfig"
+      ],
+      "Resource": "arn:aws:lambda:eu-west-1:269416271598:function:vayada-channex-staging-rehearsal"
+    },
+    {
+      "Sid": "ReadTheWeeklySchedule",
+      "Effect": "Allow",
+      "Action": [
+        "events:DescribeRule",
+        "events:ListTargetsByRule",
+        "events:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:events:eu-west-1:269416271598:rule/vayada-channex-staging-rehearsal"
+    }
+  ]
+}
