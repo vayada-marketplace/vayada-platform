@@ -314,6 +314,11 @@ resource "aws_lb_listener_rule" "services" {
       condition     = length(local.legacy_booking_custom_domain_overlaps) == 0
       error_message = "legacy_booking_custom_domains must not repeat a host from next_booking_host_redirects: ${join(", ", sort(tolist(local.legacy_booking_custom_domain_overlaps)))}."
     }
+
+    precondition {
+      condition     = length(local.legacy_switch_off_waits_for) == 0
+      error_message = "The old system can't be switched off yet: ${join(", ", local.legacy_switch_off_waits_for)} still uses it (VAY-2616, docs/legacy-switch-off.md)."
+    }
   }
 }
 
