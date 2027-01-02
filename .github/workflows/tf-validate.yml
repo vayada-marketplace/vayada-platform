@@ -159,6 +159,8 @@ on:
       - "scripts/test-next-api-media-role.mjs"
       - "scripts/test-concierge-ai-sorting.mjs"
       - "scripts/test-legacy-pms-freeze.mjs"
+      - "scripts/test-legacy-switch-off.mjs"
+      - "docs/legacy-switch-off.md"
       - "docs/legacy-pms-freeze.md"
       - "scripts/legacy-migration-oneoff.sh"
       - "scripts/legacy-migration-oneoff.mjs"
@@ -482,7 +484,7 @@ jobs:
         working-directory: infra
 
       - name: Verify legacy PMS freeze switches (offline)
-        run: node --test scripts/test-legacy-pms-freeze.mjs
+        run: node --test scripts/test-legacy-pms-freeze.mjs scripts/test-legacy-switch-off.mjs
 
       - name: Terraform format check
         run: terraform fmt -check -recursive

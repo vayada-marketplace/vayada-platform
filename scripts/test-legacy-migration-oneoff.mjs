@@ -327,6 +327,7 @@ case "$1 $2" in
   "ecs describe-services")
     if [[ "$*" == *networkConfiguration* ]]; then echo '{"awsvpcConfiguration":{"subnets":["subnet-2"]}}'
     else cat "${root}/\${service}.json"; fi ;;
+  "ecs describe-task-definition") echo "269416271598.dkr.ecr.eu-west-1.amazonaws.com/vayada-pms-backend@${digest}" ;;
   "ecs describe-tasks")
     if [[ "$*" == *imageDigest* ]]; then echo ${digest}
     elif [[ "$*" == *lastStatus* ]]; then echo STOPPED
@@ -376,6 +377,16 @@ esac
     for (const [family, secret, parameter] of [['pms', 'DATABASE_URL', 'db-pms-url'], ['booking', 'BOOKING_ENGINE_DATABASE_URL', 'db-booking-url'], ['target', 'TARGET_DATABASE_URL', 'target-database-url']])
       assert.match(planned.stdout, new RegExp(`^Task vayada-legacy-readonly-counts-${family}: image 269416271598\\.dkr\\.ecr\\.eu-west-1\\.amazonaws\\.com/vayada-pms-backend@${digest}, execution role arn:aws:iam::269416271598:role/ecsTaskExecutionRole, no task role, secret ${secret} <- /vayada/prod/${parameter},`, 'm'));
     assert.equal(readFileSync(join(evidence, 'readonly-counts-plan.txt'), 'utf8'), planned.stdout);
+
+    // VAY-1363: with the old system switched off, the same image comes from the service's task definition.
+    const definitionArn = 'arn:aws:ecs:eu-west-1:269416271598:task-definition/vayada-pms-backend:214';
+    writeFileSync(join(root, 'vayada-pms-backend-service.json'), JSON.stringify({ desiredCount: 0, runningCount: 0, taskDefinition: definitionArn }));
+    const switchedOff = run('readonly-counts-plan', counts, target);
+    assert.equal(switchedOff.status, 0, switchedOff.stderr);
+    assert.match(switchedOff.stdout, new RegExp(`^Image from the running task: ${definitionArn}$`, 'm'));
+    assert.match(switchedOff.stdout, new RegExp(`^Plan sha256: ${planSha}$`, 'm'));
+    settled('vayada-pms-backend-service', 1);
+    assert.equal(run('readonly-counts-plan', counts, target).status, 0);
 
     assert.equal(run('readonly-counts', counts, target, 'READONLY_COUNTS').status, 2);
     const stale = run('readonly-counts', counts, target, `READONLY_COUNTS:${'0'.repeat(64)}`);

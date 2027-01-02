@@ -395,7 +395,7 @@ completed deployment.
 
 | Coordinator check | How it is met |
 |---|---|
-| Owner-checked pattern | **Image:** the digest of the single running `vayada-pms-backend` task, named in the plan, never a tag. **Embedded in each disposable definition:** the code (`python -I -c`), that task's SQL and the RDS CA bundle (`rehearsal/rds-ca-rsa2048-g1.pem`, SHA-256 `f5c5f92a…`, checked by the script and again in the task). **One task per database, each holding only its own secret**, with these pins: |
+| Owner-checked pattern | **Image:** the digest of the single running `vayada-pms-backend` task (once the old system is switched off: of its service's task definition), named in the plan, never a tag. **Embedded in each disposable definition:** the code (`python -I -c`), that task's SQL and the RDS CA bundle (`rehearsal/rds-ca-rsa2048-g1.pem`, SHA-256 `f5c5f92a…`, checked by the script and again in the task). **One task per database, each holding only its own secret**, with these pins: |
 | | PMS: `/vayada/prod/db-pms-url`, which must be `vayada_pms_user` @ `vayada_pms_db`. |
 | | Booking: `/vayada/prod/db-booking-url`, which must be `vayada_booking_user` @ `vayada_booking_db`. |
 | | Target: `/vayada/prod/target-database-url`, which must be `vayada_target_prod_user` @ `vayada_target_prod`. |
