@@ -159,6 +159,8 @@ on:
       - "scripts/test-next-api-media-role.mjs"
       - "scripts/test-concierge-ai-sorting.mjs"
       - "scripts/test-legacy-pms-freeze.mjs"
+      - "scripts/test-legacy-switch-off.mjs"
+      - "docs/legacy-switch-off.md"
       - "scripts/legacy-archive.py"
       - "scripts/legacy-archive-database.sh"
       - "scripts/test_legacy_archive.py"
@@ -486,7 +488,7 @@ jobs:
         working-directory: infra
 
       - name: Verify legacy PMS freeze switches (offline)
-        run: node --test scripts/test-legacy-pms-freeze.mjs
+        run: node --test scripts/test-legacy-pms-freeze.mjs scripts/test-legacy-switch-off.mjs
 
       - name: Verify the old system's archive, dump and restore (throwaway server)
         run: |

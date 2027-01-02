@@ -802,7 +802,7 @@ resource "aws_ecs_service" "services" {
   name            = "${each.value.name}-service"
   cluster         = data.aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.services[each.key].arn
-  desired_count   = try(each.value.desired_count, 1)
+  desired_count   = var.legacy_system_switched_off && contains(keys(local.legacy_service_closed_responses), each.key) ? 0 : try(each.value.desired_count, 1)
   launch_type     = "FARGATE"
 
   health_check_grace_period_seconds = try(each.value.health_check_grace_period_seconds, null)

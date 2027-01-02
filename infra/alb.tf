@@ -216,6 +216,7 @@ locals {
     local.next_booking_host_redirect_listener_rules,
     local.legacy_booking_custom_domain_listener_rules,
     local.legacy_booking_admin_custom_domain_freeze_rules,
+    local.legacy_kalima_redirect_rules,
   )
 }
 
@@ -252,7 +253,7 @@ resource "aws_lb_listener_rule" "services" {
   priority     = each.value.priority
 
   dynamic "action" {
-    for_each = try(each.value.target_group, null) == null ? [] : [each.value.target_group]
+    for_each = try(each.value.target_group, null) == null || contains(keys(local.legacy_closed_listener_rules), each.key) ? [] : [each.value.target_group]
 
     content {
       type             = "forward"
@@ -278,7 +279,7 @@ resource "aws_lb_listener_rule" "services" {
   }
 
   dynamic "action" {
-    for_each = try(each.value.fixed_response, null) == null ? [] : [each.value.fixed_response]
+    for_each = [for response in [try(each.value.fixed_response, null), try(local.legacy_closed_listener_rules[each.key], null)] : response if response != null]
 
     content {
       type = "fixed-response"

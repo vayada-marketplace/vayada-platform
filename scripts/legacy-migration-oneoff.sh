@@ -130,9 +130,21 @@ settled() {
     echo "$1 must run exactly one task in one completed deployment; do not run during deploys." >&2; exit 1;
   }
 }
-# Prints "<task-arn> <digest>" of the single running pms-backend task.
+# Prints "<task-arn> <digest>" of the single running pms-backend task. Once the old system is switched
+# off (VAY-1363) no task runs: then the image its service would start, and the task definition's ARN.
 pms_image() {
-  local tasks digest
+  local tasks digest service definition
+  service="$(aws_ ecs describe-services --cluster vayada-backend-cluster --services vayada-pms-backend-service --query 'services[0]' --output json)"
+  if jq -e '.desiredCount == 0 and .runningCount == 0' <<<"$service" >/dev/null; then
+    definition="$(jq -r .taskDefinition <<<"$service")"
+    digest="$(aws_ ecs describe-task-definition --task-definition "$definition" \
+      --query "taskDefinition.containerDefinitions[?name=='vayada-pms-backend'].image | [0]" --output text)"
+    [[ "$digest" =~ ^${account}\.dkr\.ecr\.${region}\.amazonaws\.com/vayada-pms-backend@(sha256:[0-9a-f]{64})$ ]] || {
+      echo "The switched-off pms-backend does not name its image by digest." >&2; exit 1;
+    }
+    echo "${definition} ${BASH_REMATCH[1]}"
+    return
+  fi
   settled vayada-pms-backend-service
   tasks="$(aws_ ecs list-tasks --cluster vayada-backend-cluster --service-name vayada-pms-backend-service --desired-status RUNNING --output json)"
   [[ "$(jq '.taskArns | length' <<<"$tasks")" == 1 ]] || { echo "pms-backend must run exactly one task." >&2; exit 1; }
