@@ -159,6 +159,10 @@ on:
       - "scripts/test-next-api-media-role.mjs"
       - "scripts/test-concierge-ai-sorting.mjs"
       - "scripts/test-legacy-pms-freeze.mjs"
+      - "scripts/legacy-archive.py"
+      - "scripts/legacy-archive-database.sh"
+      - "scripts/test_legacy_archive.py"
+      - "scripts/test-legacy-archive-database.sh"
       - "docs/legacy-pms-freeze.md"
       - "scripts/legacy-migration-oneoff.sh"
       - "scripts/legacy-migration-oneoff.mjs"
@@ -483,6 +487,11 @@ jobs:
 
       - name: Verify legacy PMS freeze switches (offline)
         run: node --test scripts/test-legacy-pms-freeze.mjs
+
+      - name: Verify the old system's archive, dump and restore (throwaway server)
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_legacy_archive.py
+          bash scripts/test-legacy-archive-database.sh
 
       - name: Terraform format check
         run: terraform fmt -check -recursive
