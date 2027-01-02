@@ -41,9 +41,19 @@ locals {
     if var.legacy_system_switched_off && contains(keys(local.legacy_service_closed_responses), try(rule.target_group, "-"))
   }
 
-  # Kalima is the one hotel that moves (VAY-2616). Its domain leaves the old list as the last step of that
-  # move, so until then the switch-off can't be applied.
-  legacy_switch_off_waits_for = var.legacy_system_switched_off ? setintersection(
-    toset(local.legacy_booking_custom_domain_hosts), toset(["www.kalimalombok.com"])
-  ) : toset([])
+  # Kalima has a live page on the new system (VAY-2616), so its two old addresses go there instead of the
+  # closed page: temporary redirects, ahead of the old rules (50 and 92). Its domain must stay on the old
+  # list until it really moves: if the new system verified it, the new page would send guests back to the
+  # domain in a loop. Once it leaves that list, this rule drops it and the domain serves the new page itself.
+  legacy_kalima_hosts = concat(
+    ["kalimahotellombok.booking.vayada.com"],
+    [for host in local.legacy_booking_custom_domain_hosts : host if host == "www.kalimalombok.com"],
+  )
+  legacy_kalima_redirect_rules = {
+    for name in ["legacy-kalima-to-new-page"] : name => {
+      priority = 47
+      hosts    = local.legacy_kalima_hosts
+      redirect = { host = "kalima-hotel-lombok.next-booking.vayada.com", path = "/" }
+    } if var.legacy_system_switched_off
+  }
 }

@@ -117,6 +117,20 @@ locals {
       host     = "app.vayada.com"
       redirect = { host = "next-booking-admin.vayada.com", path = "/login" }
     }
+    # VAY-2236: the old affiliate link saves each visitor's IP address. Only recording a click is
+    # refused, before pms-api's own rule (30); the old booking page ignores the answer. The old code
+    # can't be changed any more (legacy pms-api is never deployed).
+    legacy-affiliate-click-retired = {
+      priority = 29
+      host     = "pms-api.vayada.com"
+      paths    = ["/api/hotels/*/affiliates/*/click"]
+      methods  = ["POST"]
+      fixed_response = {
+        status_code  = "410"
+        content_type = "application/json"
+        message_body = jsonencode({ detail = "Affiliate links have been retired." })
+      }
+    }
     pms-api = {
       priority     = 30
       host         = "pms-api.vayada.com"
@@ -202,6 +216,7 @@ locals {
     local.next_booking_host_redirect_listener_rules,
     local.legacy_booking_custom_domain_listener_rules,
     local.legacy_booking_admin_custom_domain_freeze_rules,
+    local.legacy_kalima_redirect_rules,
   )
 }
 
@@ -313,11 +328,6 @@ resource "aws_lb_listener_rule" "services" {
     precondition {
       condition     = length(local.legacy_booking_custom_domain_overlaps) == 0
       error_message = "legacy_booking_custom_domains must not repeat a host from next_booking_host_redirects: ${join(", ", sort(tolist(local.legacy_booking_custom_domain_overlaps)))}."
-    }
-
-    precondition {
-      condition     = length(local.legacy_switch_off_waits_for) == 0
-      error_message = "The old system can't be switched off yet: ${join(", ", local.legacy_switch_off_waits_for)} still uses it (VAY-2616, docs/legacy-switch-off.md)."
     }
   }
 }

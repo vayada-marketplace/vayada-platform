@@ -28,7 +28,7 @@ const evaluate = (switchedOff, hosts) => {
     }\n`);
     const result = spawnSync('terraform', ['console', '-no-color', `-var=legacy_system_switched_off=${switchedOff}`], {
       cwd: dir,
-      input: 'jsonencode({ closed = local.legacy_closed_listener_rules, waits = local.legacy_switch_off_waits_for })\n',
+      input: 'jsonencode({ closed = local.legacy_closed_listener_rules, kalima = local.legacy_kalima_redirect_rules })\n',
       encoding: 'utf8',
     });
     assert.equal(result.error, undefined, 'terraform must be on PATH');
@@ -39,24 +39,30 @@ const evaluate = (switchedOff, hosts) => {
   }
 };
 
-test('while the old system is on, no rule changes and nothing waits', () => {
-  assert.deepEqual(evaluate(false, [KALIMA]), { closed: {}, waits: [] });
+test('while the old system is on, no rule changes', () => {
+  assert.deepEqual(evaluate(false, [KALIMA]), { closed: {}, kalima: {} });
 });
 
 test('switched off, every old address answers 503 and no new or redirected address does', () => {
-  const { closed, waits } = evaluate(true, ['www.nonalodge.com']);
+  const { closed } = evaluate(true, ['www.nonalodge.com']);
   assert.deepEqual(Object.keys(closed).sort(), ['old-admin', 'old-api', 'old-page', 'old-pms', 'old-pms-api']);
   for (const [name, response] of Object.entries(closed)) {
     assert.equal(response.status_code, '503', name);
     assert.ok(response.message_body.length <= 1024, `${name}: the load balancer allows 1024 characters`);
   }
   assert.match(closed['old-page'].message_body, /contact the property directly/);
-  assert.deepEqual(waits, []);
 });
 
-test('it waits while Kalima still uses the old booking page', () => {
-  assert.deepEqual(evaluate(true, ['www.nonalodge.com', KALIMA]).waits, [KALIMA]);
-  assert.match(read('alb.tf'), /condition\s+= length\(local\.legacy_switch_off_waits_for\) == 0/);
+test("switched off, Kalima's old addresses go to its new page, ahead of every old rule", () => {
+  const rule = (hosts) => evaluate(true, hosts).kalima['legacy-kalima-to-new-page'];
+  assert.deepEqual(rule(['www.nonalodge.com', KALIMA]), {
+    priority: 47,
+    hosts: ['kalimahotellombok.booking.vayada.com', KALIMA],
+    redirect: { host: 'kalima-hotel-lombok.next-booking.vayada.com', path: '/' },
+  });
+  // Once the domain has moved (VAY-2616) it must serve the new page itself, or guests would loop.
+  assert.deepEqual(rule(['www.nonalodge.com']).hosts, ['kalimahotellombok.booking.vayada.com']);
+  assert.match(read('alb.tf'), /^    local\.legacy_kalima_redirect_rules,$/m);
 });
 
 test('the five services are exactly the old ones in ecs.tf', () => {
