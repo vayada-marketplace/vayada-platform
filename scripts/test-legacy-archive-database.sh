@@ -3,7 +3,8 @@
 # local server. PG_BIN is a PostgreSQL bin folder; by default the newest one in the usual places.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-PG_BIN="${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin /opt/homebrew/opt/postgresql@*/bin 2>/dev/null | sort -V | tail -1)}"
+PG_BIN="${PG_BIN:-$({ ls -d /usr/lib/postgresql/*/bin /opt/homebrew/opt/postgresql@*/bin 2>/dev/null || true; } | sort -V | tail -1)}"
+[[ -x "$PG_BIN/initdb" ]] || { echo "No PostgreSQL server found; set PG_BIN." >&2; exit 2; }
 export PATH="$PG_BIN:$PATH"
 root="$(mktemp -d)"
 port="${PGPORT_TEST:-26217}"
