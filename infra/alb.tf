@@ -117,6 +117,20 @@ locals {
       host     = "app.vayada.com"
       redirect = { host = "next-booking-admin.vayada.com", path = "/login" }
     }
+    # VAY-2236: the old affiliate link saves each visitor's IP address. Only recording a click is
+    # refused, before pms-api's own rule (30); the old booking page ignores the answer. The old code
+    # can't be changed any more (legacy pms-api is never deployed).
+    legacy-affiliate-click-retired = {
+      priority = 29
+      host     = "pms-api.vayada.com"
+      paths    = ["/api/hotels/*/affiliates/*/click"]
+      methods  = ["POST"]
+      fixed_response = {
+        status_code  = "410"
+        content_type = "application/json"
+        message_body = jsonencode({ detail = "Affiliate links have been retired." })
+      }
+    }
     pms-api = {
       priority     = 30
       host         = "pms-api.vayada.com"
